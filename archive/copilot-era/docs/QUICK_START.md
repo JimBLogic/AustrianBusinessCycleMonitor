@@ -42,7 +42,7 @@ npm install
 
 ```powershell
 # Set FRED API key (required for economic data)
-$env:FRED_API_KEY="472a159e544ce174d050e0d8490f80a5"
+$env:FRED_API_KEY="YOUR_FRED_API_KEY"
 ```
 
 ### Step 3: Build Frontend
@@ -283,7 +283,7 @@ netstat -ano | findstr :5002
 taskkill /PID <PID> /F
 
 # Restart backend
-$env:FRED_API_KEY="472a159e544ce174d050e0d8490f80a5"
+$env:FRED_API_KEY="YOUR_FRED_API_KEY"
 python -m apps.dashboard.webapp
 ```
 
