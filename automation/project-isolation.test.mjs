@@ -64,3 +64,12 @@ test('peer documentation does not create runtime coupling', async t => {
   const root = await fixture(t, {'sites-current/app/docs/readme.md':'https://brangecycle.jimblogic.chatgpt.site'});
   await verifyProjectIsolation(root);
 });
+
+test('exact static successor navigation is allowed but peer data calls still fail',async t=>{
+ const link='href={lang==="es"?"https://brangecycle.jimblogic.chatgpt.site/es/monitor-macro":"https://brangecycle.jimblogic.chatgpt.site/en/macro-monitor"}';
+ const pathName='sites-current/app/monitor.tsx';
+ const root=await fixture(t,{[pathName]:`<a ${link}>Open successor</a>`,'sites-current/lib/execution-policy.mjs':'successor:"https://brangecycle.jimblogic.chatgpt.site"'});
+ await verifyProjectIsolation(root);
+ await writeFile(path.join(root,pathName),`<a ${link}>Open successor</a>;fetch('https://brangecycle.jimblogic.chatgpt.site/api/data')`);
+ await assert.rejects(verifyProjectIsolation(root),/peer project reference/);
+});

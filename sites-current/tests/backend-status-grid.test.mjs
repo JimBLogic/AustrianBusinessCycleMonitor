@@ -40,7 +40,7 @@ test("source evidence links follow the actual provider and expose dates semantic
   assert.ok(backend.includes("href={seriesSourceUrl(data, source.key)}"));
   assert.ok(!backend.includes('href={`https://fred.stlouisfed.org/series/${source.id}`}'));
   assert.ok(backend.includes('<time dateTime={source.observedAt ?? undefined}>'));
-  assert.ok(backend.includes("sourceStatusLabel(source.status, lang)"));
+  assert.ok(backend.includes("sourceStatusLabel(source.status, lang, archiveMode)"));
   assert.ok(backend.includes("Abrir evidencia en una pestaña nueva"));
   assert.ok(monitor.includes('realGdpGrowth: "https://data.worldbank.org/indicator/NY.GDP.MKTP.KD.ZG?locations=US"'));
   assert.ok(monitor.includes('key === "yieldCurve") return "/api/data-manifest"'));

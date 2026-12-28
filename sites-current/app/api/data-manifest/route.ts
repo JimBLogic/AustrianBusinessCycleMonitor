@@ -1,11 +1,17 @@
+import {isArchiveMode} from "../../../db/runtime";
+import { EXECUTION_POLICY,ARCHIVE_EXECUTION_POLICY } from "@/lib/execution-policy.mjs";
 import { WORLD_BANK_GOLD } from '../../../lib/gold-metadata.mjs';
 import { FRED_SERIES, SOURCE_REGISTRY } from "../../data/source-registry";
-import { CONTEXT_MODEL_VERSION, DATA_SCHEMA_VERSION, ENGINE_VERSION, SITE_RELEASE, SOURCE_MIRROR } from "../../version";
+import { APP_VERSION, CONTEXT_MODEL_VERSION, DATA_SCHEMA_VERSION, ENGINE_VERSION, SITE_RELEASE, SOURCE_MIRROR } from "../../version";
 
 export async function GET() {
+  const archive=isArchiveMode();
   return Response.json({
+    execution:isArchiveMode()?ARCHIVE_EXECUTION_POLICY:EXECUTION_POLICY,
+    ...(isArchiveMode()?{archive:true,currentReading:false}:{}),
     schemaVersion: DATA_SCHEMA_VERSION,
     build: {
+      appVersion: APP_VERSION,
       siteRelease: SITE_RELEASE,
       engineVersion: ENGINE_VERSION,
       contextModelVersion: CONTEXT_MODEL_VERSION,
@@ -118,11 +124,11 @@ export async function GET() {
     security: {
       secrets: "No browser-exposed API secrets are required by the temporary backend.",
       upstreams: "The server calls a fixed allowlist of upstream endpoints; it is not an open proxy.",
-      caching: "GET serves the durable main edition generated after 12:00 Europe/Madrid. Each browser may request a comparison refresh every 30 minutes; the server retains an additional shared safety gate. Query parameters cannot bypass either gate.",
+      caching: archive ? "Read-only historical edition. No provider checks or comparison refreshes." : "GET serves the durable main edition generated after 05:00 Europe/Madrid. Each browser may request a comparison refresh every 30 minutes; the server retains an additional shared safety gate. Query parameters cannot bypass either gate.",
     },
     reliability: {
-      strategy: ["durable daily D1 edition aligned to 12:00 Europe/Madrid", "30-minute per-browser comparison refresh", "15-minute server safety gate", "typed provider registry", "official source before independent fallback", "bounded exponential backoff for transient 5xx, 429 and network failures", "per-provider circuit breaker after repeated failures", "Retry-After-aware cooldown", "6–12 second per-attempt timeouts", "deterministic date sorting and duplicate removal", "per-series D1 last-known-good recovery", "explicit live / stale / backup / unavailable states", "provisional model only above a 70% complete-signal threshold"],
-      semantics: "A fresh request does not imply a new official observation. The response separates requestedAt from each series observedAt.",
+      strategy: archive ? ["read-only retained edition", "preserve historical observation dates and sources", "no provider requests or writes", "historical attempt evidence is not a current check"] : ["durable daily D1 edition aligned to 05:00 Europe/Madrid", "30-minute per-browser comparison refresh", "15-minute server safety gate", "typed provider registry", "official source before independent fallback", "bounded exponential backoff for transient 5xx, 429 and network failures", "per-provider circuit breaker after repeated failures", "Retry-After-aware cooldown", "6–12 second per-attempt timeouts", "deterministic date sorting and duplicate removal", "per-series D1 last-known-good recovery", "explicit live / stale / backup / unavailable states", "provisional model only above a 70% complete-signal threshold"],
+      semantics: archive ? "Response time is not an observation or provider-check time; archived scores remain as published." : "A fresh request does not imply a new official observation. The response separates requestedAt from each series observedAt.",
     },
     inspiration: {
       project: "World Monitor / Finance Monitor",

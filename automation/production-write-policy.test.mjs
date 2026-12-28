@@ -37,7 +37,7 @@ test('candidate refresh and public failure injection remain independently exerci
 test('manual browser runs fail closed for public POSTs, including background refresh', () => {
   const publicOrigin = 'https://austrian-business-cycle-monitor.jimblogic.chatgpt.site';
   for (const value of [undefined, '', '1', 'false', 'true']) assert.equal(allowsRefresh(publicOrigin, value), false);
-  assert.equal(allowsRefresh(publicOrigin, '0'), true);
+  assert.equal(allowsRefresh(publicOrigin, '0'), false);
   assert.equal(allowsRefresh('http://127.0.0.1:8793', undefined), true);
   assert.equal(allowsRefresh('http://127.0.0.1:8793', '1'), false);
   assert.equal(allowsRefresh('https://unknown.example', '0'), false);

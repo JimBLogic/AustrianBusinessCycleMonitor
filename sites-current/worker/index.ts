@@ -8,6 +8,7 @@ interface Env {
   ASSETS: { fetch(request: Request): Promise<Response> };
   DB: D1Binding;
   FRED_API_KEY?: string;
+  ABCM_ARCHIVE_ONLY?: string;
   IMAGES: {
     input(stream: ReadableStream): {
       transform(options: Record<string, unknown>): {
@@ -78,8 +79,9 @@ function withSecurityHeaders(response: Response, request: Request) {
 
 const worker = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    (globalThis as unknown as { __ABCM_RUNTIME_ENV__: Env & {waitUntil:(promise:Promise<unknown>)=>void} }).__ABCM_RUNTIME_ENV__ = {...env,waitUntil:ctx.waitUntil.bind(ctx)};
     const url = new URL(request.url);
+    const archive=env.ABCM_ARCHIVE_ONLY==="true"||url.hostname==="austrian-business-cycle-monitor.jimblogic.chatgpt.site";
+    (globalThis as unknown as { __ABCM_RUNTIME_ENV__: Env & {waitUntil:(promise:Promise<unknown>)=>void} }).__ABCM_RUNTIME_ENV__ = {...env,ABCM_ARCHIVE_ONLY:archive?"true":env.ABCM_ARCHIVE_ONLY,waitUntil:ctx.waitUntil.bind(ctx)};
 
     if (url.pathname === "/_vinext/image") {
       const allowedWidths = [...DEFAULT_DEVICE_SIZES, ...DEFAULT_IMAGE_SIZES];

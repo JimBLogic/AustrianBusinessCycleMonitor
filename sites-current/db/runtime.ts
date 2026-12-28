@@ -17,6 +17,7 @@ export type D1Binding = {
 type RuntimeBindings = {
   DB?: D1Binding;
   FRED_API_KEY?: string;
+  ABCM_ARCHIVE_ONLY?: string;
   BLS_API_KEY?: string;
   waitUntil?: (promise:Promise<unknown>) => void;
 };
@@ -36,6 +37,8 @@ export function getBindings() {
 export function getRuntimeBindings() {
   return globalThis.__ABCM_RUNTIME_ENV__;
 }
+
+export function isArchiveMode(){return getRuntimeBindings()?.ABCM_ARCHIVE_ONLY==="true";}
 
 export async function ensureDatabase() {
   const { db } = getBindings();
@@ -61,7 +64,7 @@ export async function recordMacroSnapshot(snapshot: {
   scores: unknown;
   metrics: unknown;
   provenance: unknown;
-}, force: boolean, editionBoundary?: string): Promise<boolean> {
+}, force: boolean, editionBoundary?: string, leaseOwner?: string): Promise<boolean> {
   await ensureDatabase();
   const { db } = getBindings();
   const clock = Date.now();
@@ -82,13 +85,14 @@ export async function recordMacroSnapshot(snapshot: {
     `INSERT INTO macro_snapshots
       (id, requested_at, refresh_mode, regime, scores_json, metrics_json, provenance_json, created_at)
      SELECT ?, ?, ?, ?, ?, ?, ?, ?
-     WHERE ? = 1 OR NOT EXISTS (
+     WHERE ${leaseOwner ? "(? IS NOT NULL AND EXISTS (SELECT 1 FROM macro_refresh_control WHERE id = 'shared' AND owner = ? AND expires_at > ?))" : "(? IS NULL AND ? IS NULL AND ? IS NOT NULL)"}
+       AND (? = 1 OR NOT EXISTS (
        SELECT 1 FROM macro_snapshots
        WHERE requested_at >= ? AND requested_at <= ?
          AND json_valid(metrics_json)
          AND CASE WHEN json_valid(provenance_json)
            THEN json_extract(provenance_json, '$.sourcePolicyVersion') ELSE NULL END = ?
-     )`,
+     ))`,
   ).bind(
     id,
     snapshot.requestedAt,
@@ -98,7 +102,7 @@ export async function recordMacroSnapshot(snapshot: {
     metricsJson,
     provenanceJson,
     now,
-    Number(force), recentSince, latestAllowed, SOURCE_POLICY_VERSION,
+    leaseOwner ?? null, leaseOwner ?? null, now, Number(force), recentSince, latestAllowed, SOURCE_POLICY_VERSION,
   ).run();
   const acknowledgement = result as {success?:boolean;meta?:{changes?:number}} | undefined;
   const changes = acknowledgement?.meta?.changes;
@@ -122,6 +126,10 @@ export async function readLatestMacroSnapshot() {
             scores_json AS scoresJson, metrics_json AS metricsJson, provenance_json AS provenanceJson
      FROM macro_snapshots ORDER BY requested_at DESC LIMIT 8`,
   ).all<Record<string, string>>();
+  if(isArchiveMode()){
+    for(const row of rows.results){const edition=recoverSnapshot([row]);if(edition)return edition;}
+    return null;
+  }
   return recoverSnapshot(rows.results);
 }
 

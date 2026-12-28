@@ -17,7 +17,7 @@ async function runtime() {
     outboundService:async () => { throw new Error('No live network in persisted-model fixtures'); },
   }));
   const db = await mf.getD1Database('DB');
-  const schema = await readFile(new URL('../migrations/selfhost/0001_macro_snapshots.sql', import.meta.url), 'utf8');
+  const schema = await readFile(new URL('../migrations/selfhost/0001_macro_snapshots.sql', import.meta.url), 'utf8') + await readFile(new URL('../migrations/selfhost/0002_macro_refresh_evidence.sql', import.meta.url), 'utf8');
   for (const sql of schema.split(';').filter(s => s.trim())) await db.prepare(sql).run();
   return {mf, db};
 }

@@ -1,6 +1,6 @@
 {
   "name": "austrian-business-cycle-monitor",
-  "version": "0.1.0",
+  "version": "1.4.1",
   "private": true,
   "engines": {
     "node": ">=22.13.0"
@@ -21,9 +21,9 @@
   "dependencies": {
     "drizzle-orm": "0.45.2",
     "fflate": "0.8.3",
-    "next": "16.4.3",
-    "react": "19.2.8",
-    "react-dom": "19.2.8"
+    "next": "16.4.5",
+    "react": "19.2.9",
+    "react-dom": "19.2.9"
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "1.63.0",
@@ -36,12 +36,12 @@
     "braces": "file:vendor/braces-bounded",
     "drizzle-kit": "0.31.11",
     "eslint": "9.39.4",
-    "eslint-config-next": "16.2.6",
-    "react-server-dom-webpack": "19.2.8",
+    "eslint-config-next": "16.4.5",
+    "react-server-dom-webpack": "19.2.9",
     "tailwindcss": "4.2.1",
     "typescript": "5.9.3",
     "vinext": "0.0.50",
-    "vite": "8.2.4",
+    "vite": "8.2.6",
     "wrangler": "4.148.0"
   },
   "type": "module",

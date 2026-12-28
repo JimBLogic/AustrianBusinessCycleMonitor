@@ -57,10 +57,10 @@ test("publishes ten auditable signals with durable daily editions", () => {
   ]) assert.ok(source.includes(expected), `missing daily ten-signal contract: ${expected}`);
 });
 
-test("aligns the main edition to Madrid noon and preserves per-browser comparisons", () => {
+test("aligns the main edition to 05:00 Madrid and preserves per-browser comparisons", () => {
   for (const expected of [
-    'MADRID_TIME_ZONE = "Europe/Madrid"',
-    "madridNoonUtc",
+    "05:00 Europe/Madrid",
+    "madridRefreshWindow",
     "abcm:manual-refresh-state:v1",
     "saveManualRefreshPreference",
     "30 minutos",
@@ -74,7 +74,7 @@ test("documents resilient Bitcoin sourcing and truthful initial UI states", () =
     "per-provider circuit breaker",
     "PENDIENTE DE LA PRIMERA CARGA",
     "Cambiar idioma a inglés",
-    "SITE_RELEASE}",
+    "APP_VERSION}",
   ]) assert.ok(source.includes(expected), `missing audited behavior: ${expected}`);
   assert.equal(source.includes("new Date(0)"), false);
 });
