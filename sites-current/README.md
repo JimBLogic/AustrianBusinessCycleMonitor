@@ -3,6 +3,8 @@
 This directory is the maintained source of the public application:
 [austrian-business-cycle-monitor.jimblogic.chatgpt.site](https://austrian-business-cycle-monitor.jimblogic.chatgpt.site).
 
+**ABCM is a read-only historical archive.** The current monitor is BrangeCycle. The deployed archive does not contact providers, write snapshots, or claim current data. Historical active-mode and self-hosting instructions below document the original implementation, not instructions to restart the public archive. See [archive maintenance](docs/PUBLIC_ARCHIVE_20261204.md).
+
 Do not infer the active release from a README heading. The two authoritative
 release checks are:
 
@@ -238,7 +240,8 @@ recreates the application, not its production macro editions.
 ## Release discipline
 
 1. Change source in the maintained checkout.
-2. Update `app/version.ts` once for the next immutable Sites release.
+2. Follow `docs/VERSIONING.md`: update the product version and release notes;
+   update the independent numeric checkpoint in `app/version.ts` for Sites.
 3. Run lint, tests, the production build, and dependency audit.
 4. Publish and verify the Site.
 5. Mirror the exact source into `sites-current/` through a PR.
@@ -273,3 +276,36 @@ Every learning route and privacy page has its own canonical and social URL. Span
 For independent hosting, set `ABCM_PUBLIC_ORIGIN=https://your-domain.example` in `.env.selfhost` **before building**. Rebuild after changing it. Canonicals, sitemap, robots and structured data then use your origin. Adapt the privacy page to your operator and host. GitHub Pages alone cannot run this Worker/API and D1 backend.
 
 Fonts are checked-in public assets served from `/fonts/`, with no build-machine paths or external font requests. Production tests verify the referenced assets are packaged.
+
+
+## GitHub-independent daily operation (1.2.0)
+
+The maintained Site already collects directly from the approved providers and
+persists editions in Sites D1. GitHub is an optional source mirror/CI service,
+not a report store, calculation service or runtime API dependency.
+
+The existing linked cloud task targets 05:00 and 06:00 Europe/Madrid
+from 20 November 2026. The second slot checks the edition and only recovers
+it if missing; it does not force a second collection. It uses the existing
+public, bounded POST /api/data and GET /api/health, without credentials or a
+GitHub checkout. No new write endpoint or database migration was introduced.
+The optional production-data workflow in this source is manual-only. This does
+not disable workflows in a separately maintained external GitHub mirror.
+
+Read /api/health.execution or /api/data-manifest.execution for the recorded
+architecture. This is a configuration declaration, not live task status or
+proof that an unattended run occurred. Sites get_site and the linked task's
+execution history are authoritative for task state. A direct POST/readback was
+verified on 6 November; the first future scheduled run still needs its own
+execution evidence. The 05:00 time is a target, not a delivery guarantee.
+
+The cloud task is self-contained: read health without cache; before 05:00 do
+nothing; after 05:00 reuse today's edition or issue one bounded POST;
+read health again and confirm durable persistence and the actual timestamp.
+Respect provider Retry-After, preserve valid old data on failure, and notify
+only new verified failures, blockers or coverage loss. It must not deploy or
+access other projects. No recurring republish is needed.
+
+The portable equivalent is `node scripts/production-daily.mjs`. It now applies
+Madrid date checks in every environment, not only in GitHub scheduled events.
+Models, provider selection, freshness rules and database schemas are unchanged.

@@ -1,7 +1,7 @@
 name: Production data refresh and verification
 on:
-  schedule:
-    - cron: '0 10,11 * * *'
+  # Optional manual verification only. Daily publication is driven by the
+  # linked Sites cloud task; the application does not require Actions.
   workflow_dispatch:
 permissions:
   contents: read

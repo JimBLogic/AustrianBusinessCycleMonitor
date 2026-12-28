@@ -14,7 +14,7 @@ const backups:Record<string,string> = {
   industrialProduction:'DBnomics / FED G17 IP.B50001.S',capacityUtilization:'DBnomics / FED G17 CAPUTL.B50001.S',
   sp500:'Cboe SPX daily close, validated overlap',vix:'Cboe VIX daily close, validated overlap',
 };
-export function snapshotHealth(snapshot:Snapshot|null, now=Date.now()) {
+export function snapshotHealth(snapshot:Snapshot|null, now=Date.now(), archive=false) {
   const editionOld = !snapshot || now-Date.parse(snapshot.requestedAt)>36*60*60_000;
   const indicators=Object.entries(FRED_SERIES).map(([key,id])=>{
     const row=snapshot?.metrics.freshness?.find(item=>item.key===key);
@@ -63,8 +63,8 @@ export function snapshotHealth(snapshot:Snapshot|null, now=Date.now()) {
   return {status,available,total:indicators.length,fresh,snapshot_at:snapshot?.requestedAt??null,indicators,
     domains:{
       macro,
-      storedBitcoinQuote:{...storedBitcoinQuote,quote_max_age_minutes:15,live_endpoint:'/api/bitcoin',
-        scope:'durable-edition-quote-not-live-pulse'},
+      storedBitcoinQuote:{...storedBitcoinQuote,quote_max_age_minutes:15,live_endpoint:archive?null:'/api/bitcoin',
+        scope:archive?'historical-quote-not-live':'durable-edition-quote-not-live-pulse'},
     },
   };
 }

@@ -48,7 +48,7 @@ async function runtime(onUpstream, mode = 'valid') {
     return new Response('Isolated provider outage fixture',{status:503});
   }}));
   db=await mf.getD1Database('DB');
-  const schema=await readFile(new URL('../migrations/selfhost/0001_macro_snapshots.sql',import.meta.url),'utf8');
+  const schema=await readFile(new URL('../migrations/selfhost/0001_macro_snapshots.sql',import.meta.url),'utf8') + await readFile(new URL('../migrations/selfhost/0002_macro_refresh_evidence.sql',import.meta.url),'utf8');
   for(const sql of schema.split(';').filter(s=>s.trim())) await db.prepare(sql).run();
   return {mf,db};
 }
@@ -59,11 +59,16 @@ async function insert(db,id,requestedAt,value) {
 }
 
 test('a generation raced by another durable writer returns that actual edition, not discarded values',async()=>{
-  let concurrentAt,inserted=false;
+  let concurrentAt,concurrentWrite;
   const {mf,db}=await runtime(async db=>{
-    if(inserted) return;
-    inserted=true;concurrentAt=new Date().toISOString();
-    await insert(db,'concurrent',concurrentAt,24000);
+    // A timed-out first provider call may be followed by another while its
+    // D1 insertion is still pending. Every valid response must await the same
+    // durable commit, rather than treating an insertion attempt as completed.
+    concurrentWrite ??= (async () => {
+      concurrentAt=new Date().toISOString();
+      await insert(db,'concurrent',concurrentAt,24000);
+    })();
+    await concurrentWrite;
   });
   try {
     await insert(db,'previous',new Date(Date.now()-86400000).toISOString(),23000);
@@ -223,4 +228,37 @@ test('actual Worker revalidates a selected newer Cboe backup only when its live 
       assert.equal(row.status,mode==='vix-matched'?'DEGRADED':'STALE','working backup stays disclosed as backup');
     } finally {await mf.dispose();}
   }
+});
+
+test('daily mode verifies an existing edition without provider calls after manual cooldown',async()=>{
+ let calls=0;const {mf,db}=await runtime(async()=>{calls++;});
+ try {
+  const first=await(await mf.dispatchFetch('http://localhost/api/data',{method:'POST',headers:{'X-ABCM-Update-Mode':'daily'}})).json();
+  assert.equal(first.refreshResult,'published');const count=calls;
+  await db.prepare("UPDATE macro_refresh_control SET next_allowed_at='2000-01-01T00:00:00Z'").run();
+  const second=await(await mf.dispatchFetch('http://localhost/api/data',{method:'POST',headers:{'X-ABCM-Update-Mode':'daily'}})).json();
+  assert.equal(second.requestedAt,first.requestedAt);assert.equal(calls,count);
+  assert.equal((await db.prepare('SELECT count(*) AS n FROM macro_snapshots').first()).n,1);
+  const evidence=(await(await mf.dispatchFetch('http://localhost/api/health')).json()).updateEvidence;
+  assert.equal(evidence.active,false);assert.equal(evidence.lastAttempt.outcome,'published');
+  assert.equal(evidence.lastAttempt.snapshot_at,first.requestedAt);
+ }finally{await mf.dispose();}
+});
+
+test('a valid check without changes records unchanged and retains the original edition date',async()=>{
+ const {mf,db}=await runtime(async()=>{});
+ try {
+  const initial=await(await mf.dispatchFetch('http://localhost/api/data',{method:'POST'})).json();
+  assert.equal(initial.refreshResult,'published');
+  const original=new Date(Date.now()-20*60000).toISOString();
+  await db.prepare('UPDATE macro_snapshots SET requested_at=?').bind(original).run();
+  await db.prepare("UPDATE macro_refresh_control SET next_allowed_at='2000-01-01T00:00:00Z'").run();
+  const response=await mf.dispatchFetch('http://localhost/api/data',{method:'POST'});
+  const next=await response.json();assert.equal(response.status,200,JSON.stringify(next));
+  assert.equal(next.refreshResult,'unchanged');assert.equal(next.requestedAt,original);
+  assert.equal(next.updateEvidence.lastAttempt.outcome,'unchanged');
+  assert.equal((await db.prepare('SELECT count(*) AS n FROM macro_snapshots').first()).n,1);
+  const readback=await(await mf.dispatchFetch('http://localhost/api/health')).json();
+  assert.equal(readback.data.snapshot_at,original);assert.ok(readback.updateEvidence.lastValidProviderQueryAt>original);
+ }finally{await mf.dispose();}
 });

@@ -1,3 +1,7 @@
+import {readArchiveEvidence} from "../../../db/archive";
+import { claimRefresh, completedDaily, finishRefresh, readRefreshEvidence } from "../../../db/refresh";
+import { editionContent } from "@/lib/edition-content.mjs";
+import { madridRefreshWindow, nextMadridRefreshWindow } from "@/lib/daily-refresh.mjs";
 import { parseFredDownload } from "@/lib/fred-download.mjs";
 import { snapshotHealth } from "../../data/snapshot-health";
 import { bitcoinHistoryPoints, treasuryDebtPoints, retainHistory, eligibleScores, quarterlyDebtInBillions, retainedSeriesIsNewer } from "@/lib/observation-integrity.mjs";
@@ -5,7 +9,7 @@ import { finiteObservation, normalizeSeries, parseCboeCsv, alignedDifference, co
 import { observationAgeDays, seriesFreshForKey } from "@/lib/observation-freshness.mjs";
 import { SOURCE_POLICY_VERSION } from "@/lib/snapshot-policy.mjs";
 import { refreshFailure, unavailableRefreshCode } from "@/lib/refresh-diagnostics.mjs";
-import { getRuntimeBindings, readLatestMacroSnapshot, recordMacroSnapshot } from "../../../db/runtime";
+import { isArchiveMode, getRuntimeBindings, readLatestMacroSnapshot, recordMacroSnapshot } from "../../../db/runtime";
 import { strFromU8, unzipSync } from "fflate";
 import {
   FRED_SERIES,
@@ -15,7 +19,7 @@ import {
 } from "../../data/source-registry";
 import { loadBitcoinSpot } from "../../data/bitcoin-spot";
 import { fetchUpstream, getUpstreamHealth } from "../../data/upstream";
-import { CONTEXT_MODEL_VERSION, DATA_SCHEMA_VERSION, ENGINE_VERSION, SITE_RELEASE } from "../../version";
+import { APP_VERSION, CONTEXT_MODEL_VERSION, DATA_SCHEMA_VERSION, ENGINE_VERSION, SITE_RELEASE } from "../../version";
 
 export const dynamic = "force-dynamic";
 
@@ -777,36 +781,9 @@ function bitcoinNetworkProvenance(hasMempool: boolean, hasBlockchain: boolean) {
   return "unavailable";
 }
 
-const MADRID_TIME_ZONE = "Europe/Madrid";
-
-function madridParts(date: Date) {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: MADRID_TIME_ZONE,
-    year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", second: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(date);
-  return Object.fromEntries(parts.filter((part) => part.type !== "literal").map((part) => [part.type, Number(part.value)]));
-}
-
-function madridNoonUtc(year: number, month: number, day: number) {
-  const localTarget = Date.UTC(year, month - 1, day, 12);
-  const guess = new Date(localTarget);
-  const observed = madridParts(guess);
-  const offset = Date.UTC(observed.year, observed.month - 1, observed.day, observed.hour, observed.minute, observed.second) - guess.getTime();
-  return new Date(localTarget - offset);
-}
-
 function dailyMadridWindow(now = new Date()) {
-  const local = madridParts(now);
-  const todayNoon = madridNoonUtc(local.year, local.month, local.day);
-  const previousDate = new Date(Date.UTC(local.year, local.month - 1, local.day - 1));
-  const currentBoundary = now.getTime() >= todayNoon.getTime()
-    ? todayNoon
-    : madridNoonUtc(previousDate.getUTCFullYear(), previousDate.getUTCMonth() + 1, previousDate.getUTCDate());
-  const nextDate = new Date(Date.UTC(local.year, local.month - 1, local.day + (now.getTime() >= todayNoon.getTime() ? 1 : 0)));
-  const nextBoundary = madridNoonUtc(nextDate.getUTCFullYear(), nextDate.getUTCMonth() + 1, nextDate.getUTCDate());
-  return { currentBoundary, nextBoundary };
+  const boundary = madridRefreshWindow(now.getTime());
+  return { currentBoundary: new Date(boundary), nextBoundary: new Date(nextMadridRefreshWindow(boundary)) };
 }
 
 // Stored scores belong to the edition that calculated them. Recheck only
@@ -850,10 +827,38 @@ function storedModelInputExpired(
   return usedSignalExpired || usedEngineExpired;
 }
 
+/** Public historical view; reads only the stored edition and never any provider. */
+async function readArchivedEdition() {
+  try {
+    const persisted=await readLatestMacroSnapshot();
+    if(!persisted)return null;
+    const m=persisted.metrics;
+    const archivedModelStatus=persisted.provenance.modelStatus??"withheld";
+    const health=snapshotHealth(persisted,Date.parse(persisted.requestedAt),true);
+    return Response.json({
+      archive:true,currentReading:false,editionAt:persisted.requestedAt,
+      schemaVersion:DATA_SCHEMA_VERSION,engineVersion:ENGINE_VERSION,contextModelVersion:CONTEXT_MODEL_VERSION,siteRelease:SITE_RELEASE,appVersion:APP_VERSION,
+      updateEvidence:await readRefreshEvidence().catch(()=>null),
+      archiveEvidence:await readArchiveEvidence(persisted.requestedAt),
+      healthAsOf:persisted.requestedAt,
+      requestedAt:persisted.requestedAt,observedAt:persisted.requestedAt,refreshMode:"historical-archive",
+      series:m.series??{},latest:m.latest??{},bitcoin:m.bitcoin??{price:null},freshness:m.freshness??[],
+      derived:{...m.derived,changes:m.changes??{},regime:persisted.regime,
+        scores:persisted.scores??{},correlations:m.derived?.correlations??{},
+        ratios:m.derived?.ratios??{bitcoinGoldOunces:null,sp500Gold:null,debtToM2:null,realRate:null},
+        sixForce:m.derived?.sixForce??buildSixForceContext({},[],null)},
+      health,provenance:{...persisted.provenance,persistence:"ready",mode:"historical-persisted",modelStatus:archivedModelStatus}
+    },{headers:{"Cache-Control":"no-store","X-ABCM-Archive":"true","X-Content-Type-Options":"nosniff"}});
+  }catch{return null;}
+}
+
 export async function readPersistedEdition(request: Request) {
+  if(isArchiveMode())return readArchivedEdition();
   const manual = request.method === "POST";
+  const daily = request.headers.get("X-ABCM-Update-Mode") === "daily";
+  const updateEvidence = await readRefreshEvidence().catch(() => null);
   // Fast path: every visitor receives the latest durable edition immediately.
-  // Normal reads create one main edition after 12:00 Europe/Madrid; an explicit
+  // Normal reads serve the main edition aligned to 05:00 Europe/Madrid; an explicit
   // visitor refresh is allowed after 15 minutes. The persisted edition remains
   // available when upstream providers are slow or unavailable.
   try {
@@ -868,7 +873,7 @@ export async function readPersistedEdition(request: Request) {
     // Regenerate pre-repair editions once; otherwise their empty quarterly
     // history survives a deployment until the next daily/manual refresh.
     const currentSourcePolicy = persisted?.provenance?.sourcePolicyVersion === SOURCE_POLICY_VERSION;
-    if (persisted && currentSourcePolicy && (!manual || (currentMainEdition && Date.now() - persistedAt < minimumAgeMs))) {
+    if (persisted && currentSourcePolicy && (!manual || (daily && (currentMainEdition || completedDaily(updateEvidence))) || (currentMainEdition && Date.now() - persistedAt < minimumAgeMs))) {
       const metrics = persisted.metrics as {
         latest?: Record<string, Point | null>;
         series?: Record<string, Point[]>;
@@ -898,7 +903,8 @@ export async function readPersistedEdition(request: Request) {
         return { ...item, status: audited?.status === "STALE" ? "stale" : item.status };
       });
       const storedScores = persisted.scores as Record<string, number>;
-      const storedModelExpired = Date.now() - persistedAt > 36 * 60 * 60_000;
+      const lastChecked = Date.parse(updateEvidence?.lastValidProviderQueryAt ?? '');
+      const storedModelExpired = Date.now() - Math.max(persistedAt, Number.isFinite(lastChecked) ? lastChecked : 0) > 36 * 60 * 60_000;
       // Missing legacy ten-signal components are not reconstructed from parent
       // scores: those are different formulas and cannot serve as substitutes.
       const normalizedScores = { ...storedScores };
@@ -906,13 +912,15 @@ export async function readPersistedEdition(request: Request) {
       const modelInputExpired = storedModelInputExpired(storedSeries, storedScores, persisted.provenance, persistedAt);
       const storedModelWithheld = storedModelExpired || !hasNativeTenSignals || modelInputExpired;
       const generatedAt = persisted.requestedAt;
-      const nextManualAt = new Date(persistedAt + 15 * 60_000).toISOString();
-      const nextDailyAt = (currentMainEdition ? madridWindow.nextBoundary : madridWindow.currentBoundary).toISOString();
+      const nextManualAt = new Date(Math.max(persistedAt + 15 * 60_000, Date.parse(updateEvidence?.nextAllowedAt ?? "") || 0)).toISOString();
+      const nextDailyAt = (currentMainEdition || completedDaily(updateEvidence) ? madridWindow.nextBoundary : madridWindow.currentBoundary).toISOString();
       return Response.json({
         schemaVersion: DATA_SCHEMA_VERSION,
         engineVersion: ENGINE_VERSION,
         contextModelVersion: CONTEXT_MODEL_VERSION,
         siteRelease: SITE_RELEASE,
+        appVersion: APP_VERSION,
+        updateEvidence,
         requestedAt: generatedAt,
         observedAt: generatedAt,
         refreshMode: manual ? "manual-cooldown" : currentMainEdition ? "daily-edition" : "stale-while-refresh",
@@ -957,7 +965,7 @@ export async function readPersistedEdition(request: Request) {
         },
       }, {
         headers: {
-          "Cache-Control": "public, max-age=60, s-maxage=900, stale-while-revalidate=86400",
+          "Cache-Control": "no-store",
           "X-ABCM-Refresh": manual ? "manual-cooldown" : currentMainEdition ? "daily-edition" : "stale-while-refresh",
           "X-ABCM-Next-Manual-Refresh": nextManualAt,
           "X-ABCM-Next-Daily-Edition": nextDailyAt,
@@ -972,19 +980,22 @@ export async function readPersistedEdition(request: Request) {
   return null;
 }
 
-async function rejectRefresh(request: Request, code: string) {
+async function rejectRefresh(request: Request, code: string, providerCheckedAt?: string) {
   const failure = refreshFailure(code);
   const retained = await readPersistedEdition(new Request(request.url, { method: 'GET' }));
-  if (!retained) return failure;
+  if (!retained) {
+    if (!providerCheckedAt) return failure;
+    return Response.json({...await failure.json(),providerCheckedAt},{status:failure.status,headers:failure.headers});
+  }
   const previous = await retained.json();
   const diagnostic = await failure.json();
-  return Response.json({ ...previous, ...diagnostic, provenance: { ...previous.provenance, ...diagnostic.provenance } }, {
+  return Response.json({ ...previous, ...diagnostic, ...(providerCheckedAt ? {providerCheckedAt} : {}), provenance: { ...previous.provenance, ...diagnostic.provenance } }, {
     status: failure.status, headers: failure.headers,
   });
 }
 
-async function generateEdition(request: Request) {
-  const manual = request.method === "POST";
+async function generateEdition(request: Request, leaseOwner: string) {
+  const manual = request.method === "POST" && request.headers.get("X-ABCM-Update-Mode") !== "daily";
   const force = false;
   const runtimeIsSites = Boolean(getRuntimeBindings()?.DB);
   const attemptAt = new Date().toISOString();
@@ -1180,6 +1191,7 @@ async function generateEdition(request: Request) {
     engineVersion: ENGINE_VERSION,
     contextModelVersion: CONTEXT_MODEL_VERSION,
     siteRelease: SITE_RELEASE,
+    appVersion: APP_VERSION,
     requestedAt,
     observedAt: requestedAt,
     refreshMode: manual ? "manual-refresh" : "daily-edition",
@@ -1254,6 +1266,14 @@ async function generateEdition(request: Request) {
 
   if (validatedMacro || bitcoinPrice || treasuryDebt.length) {
     try {
+      const candidate = {regime, scores:payload.derived.scores,
+        metrics:{latest:payload.latest,series:payload.series,bitcoin:payload.bitcoin,changes:payload.derived.changes,
+          derived:{correlations:payload.derived.correlations,correlationEvidence:payload.derived.correlationEvidence,ratios:payload.derived.ratios,ratioEvidence:payload.derived.ratioEvidence,sixForce:payload.derived.sixForce},freshness:payload.freshness},
+        provenance:payload.provenance};
+      if (persistedSnapshot && editionContent(candidate) === editionContent(persistedSnapshot)) {
+        const retained = await readPersistedEdition(new Request(request.url));
+        if (retained) return Response.json({...await retained.json(), refreshResult:"unchanged", providerCheckedAt:requestedAt}, {headers:{"Cache-Control":"no-store"}});
+      }
       const written = await recordMacroSnapshot({
         requestedAt,
         refreshMode: payload.refreshMode,
@@ -1261,7 +1281,7 @@ async function generateEdition(request: Request) {
         scores: payload.derived.scores,
         metrics: { latest: payload.latest, series: payload.series, bitcoin: payload.bitcoin, changes: payload.derived.changes, derived: { correlations: payload.derived.correlations, correlationEvidence: payload.derived.correlationEvidence, ratios: payload.derived.ratios, ratioEvidence: payload.derived.ratioEvidence, sixForce: payload.derived.sixForce }, freshness: payload.freshness },
         provenance: payload.provenance,
-      }, force, dailyMadridWindow(new Date(requestedAt)).currentBoundary.toISOString());
+      }, force, dailyMadridWindow(new Date(requestedAt)).currentBoundary.toISOString(), leaseOwner);
       if (!written) {
         // Another request has already saved the shared edition. Return that
         // durable response, not this generation's discarded values/timestamp.
@@ -1270,11 +1290,11 @@ async function generateEdition(request: Request) {
         return rejectRefresh(request, 'writer_conflict');
       }
     } catch (error) {
-      return rejectRefresh(request, error instanceof Error && ['snapshot_validation','persistence_unconfirmed'].includes(error.message) ? error.message : 'persistence_failed');
+      return rejectRefresh(request, error instanceof Error && ['snapshot_validation','persistence_unconfirmed'].includes(error.message) ? error.message : 'persistence_failed', requestedAt);
     }
   }
 
-  return Response.json({...payload, health:snapshotHealth({requestedAt,metrics:{series:payload.series,freshness:payload.freshness,bitcoin:payload.bitcoin},provenance:payload.provenance})}, {
+  return Response.json({...payload, refreshResult:"published", providerCheckedAt:requestedAt, health:snapshotHealth({requestedAt,metrics:{series:payload.series,freshness:payload.freshness,bitcoin:payload.bitcoin},provenance:payload.provenance})}, {
     headers: {
       "Cache-Control": `public, max-age=60, s-maxage=${cacheTtlSeconds}, stale-while-revalidate=${editionTtlSeconds}`,
       "X-ABCM-Refresh": payload.refreshMode,
@@ -1287,13 +1307,47 @@ async function generateEdition(request: Request) {
 
 type BufferedEdition = {body:string;status:number;headers:Array<[string,string]>};
 let editionInFlight: Promise<BufferedEdition> | null = null;
+
+async function collectWithLease(request:Request):Promise<Response> {
+  let owner:string|null=null;
+  try {
+    owner=await claimRefresh(request.headers.get("X-ABCM-Update-Mode") === "daily" ? "daily" : "manual");
+    if (!owner) {
+      const evidence=await readRefreshEvidence();
+      const retained=await readPersistedEdition(new Request(request.url));
+      const body=retained ? await retained.json() : {};
+      const deadline=evidence.active ? evidence.leaseExpiresAt : evidence.nextAllowedAt;
+      const retry=Math.max(1,Math.ceil((Date.parse(deadline ?? '')-Date.now())/1000)||30);
+      return Response.json({...body,updateEvidence:evidence,errorCode:evidence.active ? "refresh_busy" : "refresh_cooldown",refreshResult:evidence.active ? "busy" : "cooldown"},
+        {status:503,headers:{"Cache-Control":"no-store","Retry-After":String(evidence.active ? Math.min(30,retry) : retry)}});
+    }
+    const response=await generateEdition(request,owner);
+    const body=await response.json();
+    const successful=response.ok && typeof body.requestedAt === "string";
+    const checkedAt=body.providerCheckedAt ?? null;
+    const cooling=getUpstreamHealth().reduce((max,row)=>Math.max(max,Date.parse(row.coolingUntil ?? '')||0),0);
+    const retryAfter=response.headers.get("Retry-After");
+    const retryMs=retryAfter ? Math.max(0,Number(retryAfter)*1000||Date.parse(retryAfter)-Date.now()) : 0;
+    await finishRefresh(owner,successful ? (body.refreshResult === "published" ? "published" : "unchanged") : "failed",
+      body.requestedAt ?? null,checkedAt,successful ? null : body.errorCode ?? "internal_error",
+      successful ? 900_000 : Math.max(60_000,retryMs,cooling-Date.now()));
+    owner=null;
+    const updateEvidence=await readRefreshEvidence();
+    const headers=new Headers(response.headers);headers.set("Cache-Control","no-store");
+    return Response.json({...body,updateEvidence},{status:response.status,headers});
+  } catch {
+    if(owner) await finishRefresh(owner,"failed",null,null,"internal_error",60_000).catch(()=>undefined);
+    return rejectRefresh(request,"persistence_failed");
+  }
+}
+
 export async function GET(request: Request) {
+  if(isArchiveMode())return await readArchivedEdition()??Response.json({archive:true,currentReading:false,errorCode:"ARCHIVE_EDITION_UNAVAILABLE"},{status:503,headers:{"Cache-Control":"no-store","X-ABCM-Archive":"true"}});
   const stored = await readPersistedEdition(request);
   if (stored) return stored;
-  // Workers response streams belong to the originating request. Share only
-  // immutable buffered bytes, then create a fresh Response for each visitor.
+  // Share bytes only within an isolate; D1 is the cross-isolate authority.
   if (!editionInFlight) {
-    const pending = generateEdition(request).then(async response => ({
+    const pending = collectWithLease(request).then(async response => ({
       body:await response.text(),status:response.status,headers:[...response.headers.entries()],
     }));
     editionInFlight = pending;
@@ -1304,13 +1358,12 @@ export async function GET(request: Request) {
     const result = await editionInFlight;
     return new Response(result.body,{status:result.status,headers:result.headers});
   } catch {
-    console.error("[snapshot] Edition delivery failed; attempting durable recovery");
-    const recovered = await readPersistedEdition(new Request(request.url));
     if (request.method === 'POST') return rejectRefresh(request, 'internal_error');
-    return recovered ?? refreshFailure('internal_error');
+    return await readPersistedEdition(new Request(request.url)) ?? refreshFailure('internal_error');
   }
 }
 
 export async function POST(request: Request) {
+  if(isArchiveMode())return Response.json({archive:true,currentReading:false,errorCode:"ABCM_ARCHIVE_READ_ONLY"},{status:405,headers:{Allow:"GET, HEAD","Cache-Control":"no-store","X-ABCM-Archive":"true"}});
   return GET(new Request(request.url, { method: "POST", headers: request.headers }));
 }

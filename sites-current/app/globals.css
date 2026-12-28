@@ -81,3 +81,5 @@ footer .privacy-clear-control.compact{width:100%;justify-content:flex-end}
 .site-legal-footer{padding:24px 5vw;border-top:1px solid var(--ink);background:var(--paper);color:var(--ink);font-size:1rem}.site-legal-footer nav{display:flex;gap:18px 28px;flex-wrap:wrap}.site-legal-footer a{text-decoration:underline;text-underline-offset:4px}.site-legal-footer a:focus-visible{outline:2px solid currentColor;outline-offset:5px}
 
 .rights-notice{margin:20px 5vw;padding:18px;border:1px solid var(--ink);font-size:1rem;line-height:1.6}.rights-notice a{text-decoration:underline}
+
+.abcm-archive-banner{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:14px;padding:18px 22px;margin-bottom:26px;border:1px solid var(--ink);border-inline-start:5px solid var(--orange);background:var(--paper2)}.abcm-archive-banner strong{font-size:1.15rem}.abcm-archive-banner p{margin:.25rem 0 0}.abcm-archive-banner a{min-height:44px;display:inline-flex;align-items:center}

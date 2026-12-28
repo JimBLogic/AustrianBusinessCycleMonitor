@@ -1,8 +1,11 @@
 "use client";
 
+import { madridDisplay } from "@/lib/madrid-display.mjs";
+
 import { retainDashboardSeries } from "@/lib/dashboard-recovery.mjs";
 import { validChartPoints, timePosition, chartSegments } from "@/lib/chart-geometry.mjs";
 import { manualRefreshBlocked } from "@/lib/refresh-policy.mjs";
+import { formatRefreshNotice, type RefreshNotice } from "@/lib/refresh-notice.mjs";
 import { createDailyRefreshBudget, dailyRefreshRetryAt, scheduleDailyRefresh } from "@/lib/daily-refresh.mjs";
 import { validTimestamp } from "@/lib/timestamp.mjs";
 import { validBitcoinQuote } from "@/lib/bitcoin-quote.mjs";
@@ -20,7 +23,7 @@ import {
   type WatchPreference,
 } from "@/lib/local-preferences";
 import { ClearLocalPreferencesButton } from "./privacidad/ClearLocalPreferencesButton";
-import { CONTEXT_MODEL_VERSION, DATA_SCHEMA_VERSION, ENGINE_VERSION, SITE_RELEASE, SOURCE_MIRROR } from "./version";
+import { APP_VERSION, CONTEXT_MODEL_VERSION, DATA_SCHEMA_VERSION, ENGINE_VERSION, SITE_RELEASE, SOURCE_MIRROR } from "./version";
 
 type Lang = "en" | "es";
 type SignalKey = "money" | "monetaryStance" | "creditRisk" | "termStructure" | "production" | "labour" | "consumerPrices" | "resourcesFx" | "debtBurden" | "fiscalImpulse";
@@ -59,6 +62,9 @@ type DataLoadResult = {
   nextDailyAt?: string;
 };
 export type Data = {
+  healthAsOf?: string;
+  archiveEvidence?: {status:string;mode?:string|null;providerCheckedAt?:string|null;automaticRunProven?:boolean};
+  updateEvidence?: {lastAttempt?: {started_at:string;outcome:string}|null;lastValidProviderQueryAt?:string|null;dailyCompletedAt?:string|null;active?:boolean};
   health?: {status:string; indicators:Array<{indicator:string;source:string;status:string;last_attempt:string|null;last_success:string|null;last_valid_value:number|null;observation_date:string|null;failure_reason:string|null;fallback:{configured:string;active:string|null}}>};
   observedAt: string;
   requestedAt: string;
@@ -132,7 +138,7 @@ const text = {
     nav: ["Summary", "Understand", "Charts", "Method", "Bitcoin & gold", "Sources"],
     live: "VERIFIABLE MACRO MONITOR", title: "What is the cycle telling us?", subtitle: "Official data. Austrian interpretation. Cypherpunk skepticism.",
     intro: "Track money, credit, production and hard assets in a verifiable economic-cycle monitor. Data and interpretation remain separate.",
-    refresh: "Refresh data", updated: "Observed", regime: "CURRENT REGIME", regimeName: "Late expansion / liquidity return",
+    refresh: "Refresh data", updated: "Saved edition", regime: "CURRENT REGIME", regimeName: "Late expansion / liquidity return",
     regimeBody: "Money growth is returning while credit stress remains contained and hard assets reprice monetary risk.",
     risk: "Experimental cycle index", confidence: "Data coverage", objective: "Observed signal", austrian: "Austrian lens",
     terminal: "Explore the evidence", terminalSub: "Choose a series, change the horizon and inspect any point.",
@@ -148,7 +154,7 @@ const text = {
     nav: ["Resumen", "Entender", "Gráficos", "Método", "Bitcoin y oro", "Fuentes"],
     live: "MONITOR MACRO VERIFICABLE", title: "¿Qué nos dice el ciclo?", subtitle: "Datos oficiales. Interpretación austriaca. Escepticismo cypherpunk.",
     intro: "Dinero, crédito, producción y activos duros en un monitor verificable del ciclo económico. Los datos y la interpretación permanecen separados.",
-    refresh: "Actualizar datos", updated: "Observado", regime: "RÉGIMEN ACTUAL", regimeName: "Expansión tardía / regreso de liquidez",
+    refresh: "Actualizar datos", updated: "Edición guardada", regime: "RÉGIMEN ACTUAL", regimeName: "Expansión tardía / regreso de liquidez",
     regimeBody: "El crecimiento monetario regresa mientras el estrés crediticio sigue contenido y los activos duros revalorizan el riesgo monetario.",
     risk: "Índice experimental del ciclo", confidence: "Cobertura de datos", objective: "Señal observada", austrian: "Lente austriaca",
     terminal: "Comprueba los datos", terminalSub: "Elige una serie, cambia el horizonte e inspecciona cualquier punto.",
@@ -389,7 +395,8 @@ function marketState(data: Data, key: string) {
   return "unavailable";
 }
 
-function marketStateLabel(state: string, lang: Lang) {
+function marketStateLabel(state: string, lang: Lang, archiveMode = false) {
+  if (archiveMode && state === "live") return lang === "es" ? "EN EDICIÓN" : "AT EDITION";
   const labels: Record<string, [string, string]> = {
     live: ["CURRENT", "AL DÍA"],
     backup: ["LAST VERIFIED", "ÚLTIMO VERIFICADO"],
@@ -402,7 +409,8 @@ function marketStateLabel(state: string, lang: Lang) {
   return (labels[state] ?? labels.unavailable)[lang === "en" ? 0 : 1];
 }
 
-function sourceStatusLabel(status: string, lang: Lang) {
+function sourceStatusLabel(status: string, lang: Lang, archiveMode = false) {
+  if (archiveMode && status === "live") return lang === "es" ? "VIGENTE EN LA EDICIÓN" : "FRESH AT EDITION";
   const labels: Record<string, [string, string]> = {
     live: ["CURRENT", "AL DÍA"],
     "last-known-good": ["STALE · LAST VERIFIED", "STALE · ÚLTIMO VERIFICADO"],
@@ -801,7 +809,7 @@ function engineReading(key: keyof typeof engineLabels, score: number, lang: Lang
   return { range: bands[index].range, title: item[0], fact: item[1], interpretation: item[2], watch: item[3] };
 }
 
-export default function Monitor({ initialData }: {initialData?:Data|null}) {
+export default function Monitor({ initialData,archiveMode=false }: {initialData?:Data|null;archiveMode?:boolean}) {
   const [lang, setLang] = useState<Lang>("es");
   const [data, setData] = useState<Data>(initialData ?? fallback);
   const [loading, setLoading] = useState(!initialData);
@@ -815,7 +823,7 @@ export default function Monitor({ initialData }: {initialData?:Data|null}) {
   const [menu, setMenu] = useState(false);
   const [activeSection, setActiveSection] = useState("top");
   const [selectedMix, setSelectedMix] = useState(["m2", "sp500", "gold", "bitcoin"]);
-  const [refreshNotice, setRefreshNotice] = useState("");
+  const [refreshNotice, setRefreshNotice] = useState<RefreshNotice | null>(null);
   const [manualRefreshNext, setManualRefreshNext] = useState<number | null>(null);
   const [detail, setDetail] = useState<Detail | null>(null);
   const [visitBaseline, setVisitBaseline] = useState<VisitBaseline | null>(null);
@@ -855,7 +863,7 @@ export default function Monitor({ initialData }: {initialData?:Data|null}) {
     return () => window.removeEventListener("abcm:preferences-cleared", clear);
   }, []);
   const load = useCallback(async (manual = false, userInitiated = false, signal?: AbortSignal): Promise<DataLoadResult> => {
-    const {lang, manualRefreshNext} = requestState.current;
+    const {manualRefreshNext} = requestState.current;
     if (signal?.aborted) return { kind: "cancelled", retryAt: 0 };
     if (dataRequestPending.current) return { kind: "busy", retryAt: 0 };
     if (manual && manualRefreshBlocked(userInitiated, manualRefreshNext)) return { kind: "blocked", retryAt: manualRefreshNext ?? 0 };
@@ -868,7 +876,7 @@ export default function Monitor({ initialData }: {initialData?:Data|null}) {
     signal?.addEventListener("abort", abortRequest, { once: true });
     dataRequestPending.current = true;
     setLoading(true);
-    setRefreshNotice(manual ? (lang === "es" ? "Consultando fuentes y comparando con tu instantánea anterior…" : "Checking sources and comparing with your previous snapshot…") : "");
+    setRefreshNotice(manual ? { kind: "checking" } : null);
     try {
       const response = await fetch("/api/data", {
         signal: requestController.signal,
@@ -908,17 +916,13 @@ export default function Monitor({ initialData }: {initialData?:Data|null}) {
         const sharedNext = validTimestamp(next.cache?.nextManualAt);
         const sharedWait = sharedNext ? Math.max(0, Math.ceil((sharedNext.getTime() - Date.now()) / 60_000)) : null;
         setRefreshNotice(sharedCooldown
-          ? lang === "es"
-            ? `Edición conservada: el límite compartido impidió generar una nueva.${sharedWait == null ? "" : ` Espera compartida: ${sharedWait} min.`}`
-            : `Edition retained: the shared cooldown prevented a new edition.${sharedWait == null ? "" : ` Shared wait: ${sharedWait} min.`}`
-          : lang === "es"
-            ? `Instantánea sincronizada · BTC ${btcMove == null ? "sin dato" : `${btcMove >= 0 ? "+" : ""}$${format(btcMove, 0)}`} · ${changedMacro} series macro con nueva fecha`
-            : `Snapshot synchronized · BTC ${btcMove == null ? "unavailable" : `${btcMove >= 0 ? "+" : ""}$${format(btcMove, 0)}`} · ${changedMacro} macro series with a new date`);
+          ? { kind: "retained", sharedWait }
+          : { kind: "synchronized", btcMove, changedMacro });
       }
       return { kind: "received", requestedAt: next.requestedAt, nextDailyAt: next.cache?.nextDailyAt, retryAt };
     } catch {
       if (signal?.aborted) return { kind: "cancelled", retryAt };
-      setRefreshNotice(lang === "es" ? "No se pudo completar la consulta. Se conserva el último snapshot válido." : "Fresh query failed. Keeping the last valid snapshot.");
+      setRefreshNotice({ kind: "failed" });
       return { kind: "failed", retryAt };
     } finally {
       timeoutSignal.removeEventListener("abort", abortRequest);
@@ -986,10 +990,10 @@ export default function Monitor({ initialData }: {initialData?:Data|null}) {
       const savedWatchlist = readWatchlistPreference();
       if (savedWatchlist !== null) setWatchlist(savedWatchlist);
       setClock(Date.now());
-      void load(false);
+      if(!archiveMode||!initialData)void load(false);
     }, 0);
     return () => window.clearTimeout(initial);
-  }, [load]);
+  }, [load,archiveMode,initialData]);
   useEffect(() => {
     let timer: number;
     const tick = () => {
@@ -1010,15 +1014,16 @@ export default function Monitor({ initialData }: {initialData?:Data|null}) {
     };
   }, [manualRefreshNext]);
   useEffect(() => {
+    if(archiveMode)return;
     void loadBitcoin();
     const id = window.setInterval(() => void loadBitcoin(), 60_000);
     return () => window.clearInterval(id);
-  }, [loadBitcoin]);
+  }, [loadBitcoin,archiveMode]);
   useEffect(() => {
     const validUntil = data.cache?.nextDailyAt
       ? new Date(data.cache.nextDailyAt).getTime()
       : new Date(data.requestedAt).getTime() + 86_400_000;
-    if (!Number.isFinite(validUntil) || data.provenance.mode === "fallback") return;
+    if (!Number.isFinite(validUntil) || data.provenance.mode === "fallback" || data.provenance.mode === "historical-persisted") return;
     return scheduleDailyRefresh({
       boundary: validUntil, budget: dailyRefreshBudget.current, load,
       readLatest: () => previousData.current,
@@ -1168,7 +1173,7 @@ export default function Monitor({ initialData }: {initialData?:Data|null}) {
   const chartState = seriesKey === "bitcoin" ? (points.length > 1 ? "live" : "unavailable") : marketState(data, seriesKey);
   const chartStatus = seriesKey === "bitcoin" && points.length > 1
     ? (lang === "es" ? "HISTÓRICO DISPONIBLE" : "HISTORY AVAILABLE")
-    : marketStateLabel(chartState, lang);
+    : marketStateLabel(chartState, lang, archiveMode);
   const sixForce = data.derived.sixForce ?? fallback.derived.sixForce;
   const sixForceReading = sixForceSynthesis(sixForce.synthesis, lang);
   const signed = (value: number | null, suffix: string, digits = 1) => value == null ? "—" : `${value > 0 ? "+" : ""}${marketFormat(value, lang, digits)}${suffix}`;
@@ -1313,11 +1318,11 @@ export default function Monitor({ initialData }: {initialData?:Data|null}) {
   const refreshCountdown = secondsToRefresh == null
     ? "—"
     : `${String(Math.floor(secondsToRefresh / 60)).padStart(2, "0")}:${String(secondsToRefresh % 60).padStart(2, "0")}`;
-  const bitcoinConsensus = data.bitcoin.price != null && (!data.bitcoin.priceObservedAt || clock - Date.parse(data.bitcoin.priceObservedAt) > 15 * 60_000) ? "stale" : data.bitcoin.priceConsensus ?? "unavailable";
+  const bitcoinConsensus = data.bitcoin.price != null && (archiveMode || !data.bitcoin.priceObservedAt || clock - Date.parse(data.bitcoin.priceObservedAt) > 15 * 60_000) ? "stale" : data.bitcoin.priceConsensus ?? "unavailable";
   const bitcoinPriceAvailable = data.provenance.mode !== "fallback" && btc != null && Number.isFinite(btc) && btc > 0;
   const bitcoinNetworkAvailable = data.provenance.mode !== "fallback" && data.provenance.bitcoinNetwork !== "unavailable";
   const bitcoinSupplyAvailable = bitcoinNetworkAvailable && Number.isFinite(data.bitcoin.supply) && (data.bitcoin.supply ?? 0) > 0;
-  const bitcoinPriceStatus = marketStateLabel(bitcoinConsensus, lang);
+  const bitcoinPriceStatus = marketStateLabel(bitcoinConsensus, lang, archiveMode);
   const upstreamReady = data.upstreams?.filter((item) => item.status === "ready").length ?? 0;
   const upstreamCooling = data.upstreams?.filter((item) => item.status === "cooldown").length ?? 0;
   const upstreamRecovering = data.upstreams?.filter((item) => item.status === "recovering").length ?? 0;
@@ -1474,10 +1479,10 @@ export default function Monitor({ initialData }: {initialData?:Data|null}) {
       name: "BTC / USD",
       value: `$${marketFormat(btc, lang, 0)}`,
       unit: data.bitcoin.change24h == null ? "USD · spot" : `USD · 24h ${data.bitcoin.change24h >= 0 ? "+" : ""}${marketFormat(data.bitcoin.change24h, lang)}%`,
-      source: data.provenance.bitcoinPrice.replace(" Exchange", "").toUpperCase(),
+      source: (data.provenance.bitcoinPrice??"unavailable").replace(" Exchange", "").toUpperCase(),
       date: data.bitcoin.priceObservedAt?.slice(0, 10) ?? "—",
       state: bitcoinConsensus,
-      status: marketStateLabel(bitcoinConsensus, lang),
+      status: marketStateLabel(bitcoinConsensus, lang, archiveMode),
       url: bitcoinSourceUrl(data),
     },
     {
@@ -1495,7 +1500,7 @@ export default function Monitor({ initialData }: {initialData?:Data|null}) {
       source: goldSource === "COINBASE" ? "COINBASE · PAXG" : goldSource,
       date: observedDate(data, "gold"),
       state: marketState(data, "gold"),
-      status: marketStateLabel(marketState(data, "gold"), lang),
+      status: marketStateLabel(marketState(data, "gold"), lang, archiveMode),
       url: seriesSourceUrl(data, "gold"),
     },
     {
@@ -1505,7 +1510,7 @@ export default function Monitor({ initialData }: {initialData?:Data|null}) {
       source: seriesSource(data, "oil"),
       date: observedDate(data, "oil"),
       state: marketState(data, "oil"),
-      status: marketStateLabel(marketState(data, "oil"), lang),
+      status: marketStateLabel(marketState(data, "oil"), lang, archiveMode),
       url: seriesSourceUrl(data, "oil"),
     },
     {
@@ -1515,7 +1520,7 @@ export default function Monitor({ initialData }: {initialData?:Data|null}) {
       source: seriesSource(data, "sp500"),
       date: observedDate(data, "sp500"),
       state: marketState(data, "sp500"),
-      status: marketStateLabel(marketState(data, "sp500"), lang),
+      status: marketStateLabel(marketState(data, "sp500"), lang, archiveMode),
       url: seriesSourceUrl(data, "sp500"),
     },
     {
@@ -1525,7 +1530,7 @@ export default function Monitor({ initialData }: {initialData?:Data|null}) {
       source: seriesSource(data, "dollar"),
       date: observedDate(data, "dollar"),
       state: marketState(data, "dollar"),
-      status: marketStateLabel(marketState(data, "dollar"), lang),
+      status: marketStateLabel(marketState(data, "dollar"), lang, archiveMode),
       url: seriesSourceUrl(data, "dollar"),
     },
     {
@@ -1539,7 +1544,7 @@ export default function Monitor({ initialData }: {initialData?:Data|null}) {
       source: data.provenance.federalDebt === "U.S. Treasury Fiscal Data" ? "TREASURY" : `${seriesSource(data, "federalDebt")}${data.provenance.federalDebt === "World Bank" ? " · EST." : ""}`,
       date: observedDate(data, debtSeriesKey),
       state: marketState(data, debtSeriesKey),
-      status: marketStateLabel(marketState(data, debtSeriesKey), lang),
+      status: marketStateLabel(marketState(data, debtSeriesKey), lang, archiveMode),
       url: debtSourceUrl(data),
     },
   ];
@@ -1582,12 +1587,12 @@ export default function Monitor({ initialData }: {initialData?:Data|null}) {
   const cpiWatch = latestValue(data, "cpi");
   const unemploymentWatch = latestValue(data, "unemployment");
   const watchChoices: Array<{ key: WatchKey; label: string; value: string; unit: string; date: string; state: string; status: string }> = [
-    { key: "m2", label: "M2", value: m2Watch == null ? "—" : `$${marketFormat(m2Watch / 1000, lang, 2)}`, unit: lang === "es" ? "billones USD" : "USD trillions", date: observedDate(data, "m2"), state: marketState(data, "m2"), status: marketStateLabel(marketState(data, "m2"), lang) },
-    { key: "creditSpread", label: lang === "es" ? "Crédito BAA" : "BAA credit", value: creditWatch == null ? "—" : `${marketFormat(creditWatch, lang)} pp`, unit: lang === "es" ? "diferencial BAA–10Y" : "BAA–10Y spread", date: observedDate(data, "creditSpread"), state: marketState(data, "creditSpread"), status: marketStateLabel(marketState(data, "creditSpread"), lang) },
-    { key: "cpi", label: lang === "es" ? "IPC · índice" : "CPI · index", value: marketFormat(cpiWatch, lang), unit: "1982–84 = 100", date: observedDate(data, "cpi"), state: marketState(data, "cpi"), status: marketStateLabel(marketState(data, "cpi"), lang) },
-    { key: "unemployment", label: lang === "es" ? "Desempleo" : "Unemployment", value: unemploymentWatch == null ? "—" : `${marketFormat(unemploymentWatch, lang)}%`, unit: lang === "es" ? "población activa" : "labour force", date: observedDate(data, "unemployment"), state: marketState(data, "unemployment"), status: marketStateLabel(marketState(data, "unemployment"), lang) },
-    { key: "federalDebt", label: lang === "es" ? "Deuda" : "Debt", value: debt == null ? "—" : `$${marketFormat(debt / 1000, lang, 1)}`, unit: lang === "es" ? "billones USD" : "USD trillions", date: observedDate(data, debtSeriesKey), state: marketState(data, debtSeriesKey), status: marketStateLabel(marketState(data, debtSeriesKey), lang) },
-    { key: "bitcoin", label: "Bitcoin", value: btc == null ? "—" : `$${marketFormat(btc, lang, 0)}`, unit: "USD · spot", date: data.bitcoin.priceObservedAt?.slice(0, 10) ?? "—", state: bitcoinConsensus, status: marketStateLabel(bitcoinConsensus, lang) },
+    { key: "m2", label: "M2", value: m2Watch == null ? "—" : `$${marketFormat(m2Watch / 1000, lang, 2)}`, unit: lang === "es" ? "billones USD" : "USD trillions", date: observedDate(data, "m2"), state: marketState(data, "m2"), status: marketStateLabel(marketState(data, "m2"), lang, archiveMode) },
+    { key: "creditSpread", label: lang === "es" ? "Crédito BAA" : "BAA credit", value: creditWatch == null ? "—" : `${marketFormat(creditWatch, lang)} pp`, unit: lang === "es" ? "diferencial BAA–10Y" : "BAA–10Y spread", date: observedDate(data, "creditSpread"), state: marketState(data, "creditSpread"), status: marketStateLabel(marketState(data, "creditSpread"), lang, archiveMode) },
+    { key: "cpi", label: lang === "es" ? "IPC · índice" : "CPI · index", value: marketFormat(cpiWatch, lang), unit: "1982–84 = 100", date: observedDate(data, "cpi"), state: marketState(data, "cpi"), status: marketStateLabel(marketState(data, "cpi"), lang, archiveMode) },
+    { key: "unemployment", label: lang === "es" ? "Desempleo" : "Unemployment", value: unemploymentWatch == null ? "—" : `${marketFormat(unemploymentWatch, lang)}%`, unit: lang === "es" ? "población activa" : "labour force", date: observedDate(data, "unemployment"), state: marketState(data, "unemployment"), status: marketStateLabel(marketState(data, "unemployment"), lang, archiveMode) },
+    { key: "federalDebt", label: lang === "es" ? "Deuda" : "Debt", value: debt == null ? "—" : `$${marketFormat(debt / 1000, lang, 1)}`, unit: lang === "es" ? "billones USD" : "USD trillions", date: observedDate(data, debtSeriesKey), state: marketState(data, debtSeriesKey), status: marketStateLabel(marketState(data, debtSeriesKey), lang, archiveMode) },
+    { key: "bitcoin", label: "Bitcoin", value: btc == null ? "—" : `$${marketFormat(btc, lang, 0)}`, unit: "USD · spot", date: data.bitcoin.priceObservedAt?.slice(0, 10) ?? "—", state: bitcoinConsensus, status: marketStateLabel(bitcoinConsensus, lang, archiveMode) },
   ];
   const transmissionSteps = [
     {
@@ -1738,7 +1743,10 @@ export default function Monitor({ initialData }: {initialData?:Data|null}) {
       )}
 
       <section className="hero" id="top">
-        <div className="eyebrow"><span className={`live-dot ${loading ? "pulse" : ""}`} /> {t.live} · {data.health?.status === "DEGRADED" ? (lang === "es" ? "DATOS PARCIALES" : "DEGRADED DATA") : data.health?.status === "STALE" ? (lang === "es" ? "DATOS DESACTUALIZADOS" : "STALE DATA") : data.provenance.mode === "live" || data.provenance.mode === "daily-persisted" ? (lang === "es" ? "AL DÍA" : "CURRENT") : data.provenance.mode === "stale-persisted" ? (lang === "es" ? "ÚLTIMO DATO VÁLIDO" : "LAST VALID DATA") : (lang === "es" ? "ESPERANDO FUENTES" : "AWAITING SOURCES")}</div>
+        {archiveMode?<aside className="abcm-archive-banner" aria-label={lang==="es"?"Estado de ABCM":"ABCM status"}>
+          <div><strong>{lang==="es"?"ABCM · Archivo histórico":"ABCM · Historical archive"}</strong><p>{lang==="es"?"Estas cifras corresponden a la edición guardada, no al ciclo de hoy. ABCM ya no consulta proveedores.":"Figures reflect the stored edition, not today’s cycle. ABCM no longer queries data providers."}</p></div>
+          <a className="secondary" href={lang==="es"?"https://brangecycle.jimblogic.chatgpt.site/es/monitor-macro":"https://brangecycle.jimblogic.chatgpt.site/en/macro-monitor"}>{lang==="es"?"Abrir BrangeCycle (beta pública)":"Open BrangeCycle (public beta)"}</a>
+        </aside>:<div className="eyebrow"><span className={`live-dot ${loading ? "pulse" : ""}`} /> {t.live} · {data.health?.status === "DEGRADED" ? (lang === "es" ? "DATOS PARCIALES" : "DEGRADED DATA") : data.health?.status === "STALE" ? (lang === "es" ? "DATOS DESACTUALIZADOS" : "STALE DATA") : data.provenance.mode === "live" || data.provenance.mode === "daily-persisted" ? (lang === "es" ? "AL DÍA" : "CURRENT") : data.provenance.mode === "stale-persisted" ? (lang === "es" ? "ÚLTIMO DATO VÁLIDO" : "LAST VALID DATA") : (lang === "es" ? "ESPERANDO FUENTES" : "AWAITING SOURCES")}</div>}
         <div className="hero-grid">
           <div>
             <h1>{t.title}</h1><p className="hero-thesis">{t.subtitle}</p>
@@ -1747,14 +1755,14 @@ export default function Monitor({ initialData }: {initialData?:Data|null}) {
             <a className="beginner-link" href={`/learn?lang=${lang}#read-monitor`}>{lang === "es" ? "¿Primera vez? Aprende a leer el monitor en 5 minutos →" : "First visit? Learn to read the monitor in 5 minutes →"}</a>
             <div className="actions">
               <a className="primary" href="#dashboard">{lang === "es" ? "Explorar el panel" : "Explore dashboard"} <span>↓</span></a>
-              <button className="secondary" onClick={() => load(true, true)} disabled={loading || !refreshUnlocked} aria-busy={loading} aria-describedby="snapshot-status" title={!refreshUnlocked ? (lang === "es" ? `Disponible en ${refreshCountdown}` : `Available in ${refreshCountdown}`) : undefined}>{loading ? (lang === "es" ? "Cargando datos" : "Loading data") : refreshUnlocked ? `↻ ${t.refresh}` : refreshCountdown}</button>
+              {!archiveMode&&<button className="secondary" onClick={() => load(true, true)} disabled={loading || !refreshUnlocked} aria-busy={loading} aria-describedby="snapshot-status" title={!refreshUnlocked ? (lang === "es" ? `Disponible en ${refreshCountdown}` : `Available in ${refreshCountdown}`) : undefined}>{loading ? (lang === "es" ? "Cargando datos" : "Loading data") : refreshUnlocked ? `↻ ${t.refresh}` : refreshCountdown}</button>}
             </div>
             <div className={`snapshot-status ${snapshotNeedsRefresh ? "needs-refresh" : "current"}`} id="snapshot-status" aria-label={lang === "es" ? "Estado de la edición de datos" : "Data edition status"}>
               <div>
                 <span>{lang === "es" ? "EDICIÓN DE DATOS" : "DATA EDITION"}</span>
                 <strong>{snapshotTimestamp} · {lang === "es" ? "hora de Madrid" : "Madrid time"}</strong>
               </div>
-              <details className="next-refresh"><summary>{lang === "es" ? "Cuándo actualizar" : "When to refresh"}</summary>
+              {archiveMode?<p>{lang==="es"?"Última edición histórica, sin actualizaciones.":"Last historical edition; no further updates."}</p>:<><details className="next-refresh"><summary>{lang === "es" ? "Cuándo actualizar" : "When to refresh"}</summary>
                 <span>{lang === "es" ? "VOLVER A CONSULTAR" : "CHECK AGAIN"}</span>
                 <strong>{nextRefreshTimestamp}</strong>
                 <b>{refreshUnlocked ? (lang === "es" ? "DISPONIBLE AHORA" : "AVAILABLE NOW") : `${lang === "es" ? "EN" : "IN"} ${refreshCountdown}`}</b>
@@ -1763,9 +1771,9 @@ export default function Monitor({ initialData }: {initialData?:Data|null}) {
                 ? (lang === "es" ? "PENDIENTE DE LA PRIMERA CARGA. Las fechas aparecerán cuando exista una instantánea válida." : "AWAITING THE FIRST LOAD. Dates will appear when a valid snapshot exists.")
                 : snapshotNeedsRefresh
                   ? (lang === "es" ? `La edición diaria tiene ${Math.floor(snapshotAgeMinutes / 60)} h. La próxima lectura solicitará una edición nueva; mientras tanto se conserva esta copia verificada.` : `The daily edition is ${Math.floor(snapshotAgeMinutes / 60)} h old. The next read will request a new edition; this verified copy remains available meanwhile.`)
-                  : (lang === "es" ? `Edición principal de las 12:00 (hora española). Cada navegador puede pedir una comparación con su estado anterior cada 30 minutos.` : `Main edition at 12:00 Spain time. Each browser can request a comparison with its previous state every 30 minutes.`)}</p>
+                  : (lang === "es" ? `Objetivo diario: 05:00 de Madrid, con comprobación y recuperación a las 06:00. La hora real de esta edición aparece arriba. Cada navegador puede pedir una comparación con su estado anterior cada 30 minutos.` : `Daily target: 05:00 Madrid time, with verification and recovery at 06:00. The actual edition time is shown above. Each browser can request a comparison with its previous state every 30 minutes.`)}</p></>}
             </div>
-            {refreshNotice && <div className={`refresh-notice ${refreshNotice.includes("failed") || refreshNotice.includes("No se") ? "error" : ""}`} role="status" aria-live="polite">{refreshNotice}</div>}
+            {refreshNotice && <div className={`refresh-notice ${refreshNotice.kind === "failed" ? "error" : ""}`} role="status" aria-live="polite">{formatRefreshNotice(refreshNotice, lang)}</div>}
           </div>
           <article className="regime-card">
             <div className="card-top"><span>{lang === "es" ? "BANDA DEL ÍNDICE" : "INDEX SCORE BAND"}</span><span className="status">{regimeStatus}</span></div>
@@ -1788,7 +1796,7 @@ export default function Monitor({ initialData }: {initialData?:Data|null}) {
 
               </div>
             </div>
-            <small>{t.updated}: {snapshotDate ? `${snapshotDate.toISOString().replace("T"," ").slice(0,19)} UTC` : "—"} · {data.provenance.fredAvailable ?? 0}/{data.provenance.fredTotal ?? 0} {lang === "es" ? "SERIES MACRO AL DÍA" : "CURRENT MACRO SERIES"}</small>
+            <small>{t.updated}: {snapshotDate ? madridDisplay(data.requestedAt,lang) : "—"} · {data.provenance.fredAvailable ?? 0}/{data.provenance.fredTotal ?? 0} {archiveMode ? (lang === "es" ? "SERIES MACRO EN LA EDICIÓN" : "MACRO SERIES AT EDITION") : (lang === "es" ? "SERIES MACRO AL DÍA" : "CURRENT MACRO SERIES")}</small>
           </article>
         </div>
       </section>
@@ -1846,7 +1854,7 @@ export default function Monitor({ initialData }: {initialData?:Data|null}) {
               const value = latestValue(data, metric.key);
               const available = value != null && data.provenance.mode !== "fallback";
               const state = marketState(data, metric.key);
-              const status = marketStateLabel(state, lang);
+              const status = marketStateLabel(state, lang, archiveMode);
               const contextOnly = "contextOnly" in metric && metric.contextOnly;
               const signalReady = !contextOnly && data.provenance.mode !== "fallback" && data.provenance.signalReady?.[metric.signal] !== false && Number.isFinite(data.derived.scores[metric.signal]);
               const pressure = signalReady ? data.derived.scores[metric.signal] : null;
@@ -1865,7 +1873,7 @@ export default function Monitor({ initialData }: {initialData?:Data|null}) {
             const value = latestValue(data, selectedMetric.key);
             const available = value != null && data.provenance.mode !== "fallback";
             const state = marketState(data, selectedMetric.key);
-            const status = marketStateLabel(state, lang);
+            const status = marketStateLabel(state, lang, archiveMode);
             const contextOnly = "contextOnly" in selectedMetric && selectedMetric.contextOnly;
             const signalReady = !contextOnly && data.provenance.mode !== "fallback" && data.provenance.signalReady?.[selectedMetric.signal] !== false && Number.isFinite(data.derived.scores[selectedMetric.signal]);
             const pressure = signalReady ? data.derived.scores[selectedMetric.signal] : null;
@@ -1922,7 +1930,7 @@ export default function Monitor({ initialData }: {initialData?:Data|null}) {
                 ? (lang === "es" ? "MERCADOS DIVERGENTES" : "VENUES DIVERGE")
                 : bitcoinConsensus === "single-source"
                   ? (lang === "es" ? "UNA FUENTE DISPONIBLE" : "ONE SOURCE AVAILABLE")
-                  : (lang === "es" ? "PRECIO NO DISPONIBLE" : "PRICE UNAVAILABLE")}</strong>
+                  : bitcoinConsensus === "stale" && bitcoinPriceAvailable ? (lang === "es" ? "COTIZACIÓN GUARDADA" : "STORED QUOTE") : (lang === "es" ? "PRECIO NO DISPONIBLE" : "PRICE UNAVAILABLE")}</strong>
           </div>
           <p>{bitcoinConsensus === "confirmed"
             ? (lang === "es" ? `Coinbase y Kraken coinciden; se muestra su punto medio${data.bitcoin.priceSpreadPercent == null ? "." : ` con una diferencia del ${format(data.bitcoin.priceSpreadPercent)}%.`}` : `Coinbase and Kraken agree; their midpoint is shown${data.bitcoin.priceSpreadPercent == null ? "." : ` with a ${format(data.bitcoin.priceSpreadPercent)}% spread.`}`)
@@ -1930,8 +1938,8 @@ export default function Monitor({ initialData }: {initialData?:Data|null}) {
               ? (lang === "es" ? `La diferencia es ${format(data.bitcoin.priceSpreadPercent)}%; se conserva la lectura primaria y se avisa.` : `The spread is ${format(data.bitcoin.priceSpreadPercent)}%; the primary reading is retained and flagged.`)
               : bitcoinConsensus === "single-source"
                 ? (lang === "es" ? "El precio es utilizable, pero aún no tiene confirmación independiente." : "The price is usable but does not yet have independent confirmation.")
-                : (lang === "es" ? "No inventamos ni reciclamos una cotización como si fuera actual." : "No quote is invented or recycled as if it were current.")}</p>
-          <div className="provider-health"><span>{lang === "es" ? "PROVEEDORES" : "PROVIDERS"}</span><b>{upstreamReady} {lang === "es" ? "ACTIVOS" : "READY"} · {upstreamCooling} {lang === "es" ? "EN PAUSA" : "COOLING"}</b><div className="provider-links"><a href="https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-ticker" target="_blank" rel="noreferrer">Coinbase ↗</a><a href="https://docs.kraken.com/api-reference/market-data/get-ticker-information" target="_blank" rel="noreferrer">Kraken ↗</a><a href="/api/source-health" target="_blank" rel="noreferrer">{lang === "es" ? "Validación de respaldos" : "Backup validation"} ↗</a><a href="/api/health" target="_blank" rel="noreferrer">{lang === "es" ? "Estado técnico" : "Technical status"} ↗</a></div></div>
+                : bitcoinConsensus === "stale" && bitcoinPriceAvailable ? (lang === "es" ? "La cotización guardada tiene su fecha original. No es un precio actual." : "The stored quote retains its original date. It is not a current price.") : (lang === "es" ? "No inventamos ni reciclamos una cotización como si fuera actual." : "No quote is invented or recycled as if it were current.")}</p>
+          <div className="provider-health"><span>{lang === "es" ? "PROVEEDORES" : "PROVIDERS"}</span><b>{archiveMode ? (lang === "es" ? "DESACTIVADOS EN EL ARCHIVO" : "DISABLED IN ARCHIVE") : `${upstreamReady} ${lang === "es" ? "ACTIVOS" : "READY"} · ${upstreamCooling} ${lang === "es" ? "EN PAUSA" : "COOLING"}`}</b><div className="provider-links"><a href="https://docs.cdp.coinbase.com/api-reference/exchange-api/rest-api/products/get-product-ticker" target="_blank" rel="noreferrer">Coinbase ↗</a><a href="https://docs.kraken.com/api-reference/market-data/get-ticker-information" target="_blank" rel="noreferrer">Kraken ↗</a><a href="/api/source-health" target="_blank" rel="noreferrer">{lang === "es" ? "Validación de respaldos" : "Backup validation"} ↗</a><a href="/api/health" target="_blank" rel="noreferrer">{lang === "es" ? "Estado técnico" : "Technical status"} ↗</a></div></div>
         </div>
       </section>
 
@@ -1958,21 +1966,21 @@ export default function Monitor({ initialData }: {initialData?:Data|null}) {
               <div role="listitem"><span>{lang === "es" ? "NUEVAS PUBLICACIONES" : "NEW RELEASES"}</span><strong>{releasedSinceVisit ?? "—"}</strong><small>{lang === "es" ? "Series con una fecha nueva" : "Series with a new date"}</small></div>
               <div role="listitem"><span>BITCOIN</span><strong>{bitcoinDelta == null ? "—" : `${bitcoinDelta >= 0 ? "+" : ""}${marketFormat(bitcoinDelta, lang)}%`}</strong><small>{lang === "es" ? "Desde el punto guardado" : "Since saved baseline"}</small></div>
             </div>
-            {!visitBaseline && <p className={`baseline-note ${baselineSavedThisVisit ? "saved" : ""}`} role="status" aria-live="polite">{baselineSavedThisVisit
+            {!archiveMode&&!visitBaseline && <p className={`baseline-note ${baselineSavedThisVisit ? "saved" : ""}`} role="status" aria-live="polite">{baselineSavedThisVisit
               ? (lang === "es" ? "Punto de comparación guardado en este dispositivo. Los cambios aparecerán aquí cuando regreses." : "Comparison baseline saved on this device. Changes will appear here when you return.")
               : loading
                 ? (lang === "es" ? "Preparando el primer punto de comparación con datos verificados…" : "Preparing the first comparison baseline with verified data…")
                 : (lang === "es" ? "Aún no has guardado un punto de comparación. Usa Actualizar datos para guardar la comparación en este dispositivo." : "You have not saved a comparison baseline yet. Use Refresh data to save the comparison on this device.")}</p>}
             {baselineSessionOnly && <p role="status">{lang === "es" ? "El navegador no permitió guardar la comparación. Está disponible sólo durante esta sesión." : "The browser could not save the comparison. It is available for this session only."}</p>}
             <div className="brief-reading">
-              <b>{lang === "es" ? "LECTURA CONDICIONAL ACTUAL" : "CURRENT CONDITIONAL READING"}</b>
-              <p>{modelAvailable
+              <b>{archiveMode?(lang==="es"?"LECTURA DE LA EDICIÓN HISTÓRICA":"HISTORICAL EDITION READING"):lang === "es" ? "LECTURA CONDICIONAL ACTUAL" : "CURRENT CONDITIONAL READING"}</b>
+              <p>{modelAvailable && strongest && weakest
                 ? (lang === "es"
                   ? `${regime.body} La mayor presión está en ${strongest.label.toLowerCase()} (${strongest.score}/100) y la menor en ${weakest.label.toLowerCase()} (${weakest.score}/100).`
                   : `${regime.body} Highest pressure sits in ${strongest.label.toLowerCase()} (${strongest.score}/100), lowest in ${weakest.label.toLowerCase()} (${weakest.score}/100).`)
                 : (lang === "es" ? "No existe cobertura suficiente para resumir el régimen. Revisa las fuentes o solicita una actualización." : "Coverage is insufficient to summarize the regime. Check sources or request a refresh.")}</p>
             </div>
-            <div className="return-actions"><button type="button" onClick={() => load(true, true)} disabled={loading || !refreshUnlocked}>↻ {refreshUnlocked ? t.refresh : refreshCountdown}</button><a href={`/learn?lang=${lang}`}>{lang === "es" ? "Comprender la lectura" : "Understand the reading"} →</a></div>
+            <div className="return-actions">{!archiveMode&&<button type="button" onClick={() => load(true, true)} disabled={loading || !refreshUnlocked}>↻ {refreshUnlocked ? t.refresh : refreshCountdown}</button>}<a href={`/learn?lang=${lang}`}>{lang === "es" ? "Comprender la lectura" : "Understand the reading"} →</a></div>
           </article>
           <aside className="personal-watch" aria-labelledby="watch-title">
             <div><span id="watch-title">{lang === "es" ? "MI RADAR · EN ESTE DISPOSITIVO" : "MY RADAR · ON THIS DEVICE"}</span><b>{watchlist.length}/4</b></div>
@@ -2262,7 +2270,7 @@ export default function Monitor({ initialData }: {initialData?:Data|null}) {
             </ol>
             <div className="transmission-response"><b>{lang === "es" ? "CAPA DE RESPUESTA · NO ES UN CUARTO PILAR" : "RESPONSE LAYER · NOT A FOURTH PILLAR"}</b><span>{lang === "es" ? "Activos e IPC reaccionan con retardos distintos; no prueban que la liquidez haya llegado a los hogares." : "Assets and CPI react with different lags; they do not prove that liquidity reached households."}</span></div>
             <div className={`transmission-reading ${engineCoverageState}`}>
-              <b>{lang === "es" ? "LECTURA CONDICIONAL ACTUAL" : "CURRENT CONDITIONAL READING"}</b>
+              <b>{archiveMode?(lang==="es"?"LECTURA DE LA EDICIÓN HISTÓRICA":"HISTORICAL EDITION READING"):lang === "es" ? "LECTURA CONDICIONAL ACTUAL" : "CURRENT CONDITIONAL READING"}</b>
               <strong>{modelAvailable ? regime.title : (lang === "es" ? "Lectura retenida" : "Reading withheld")}</strong>
               <p>{modelAvailable ? regime.body : (lang === "es" ? "No se publica un régimen hasta alcanzar la cobertura mínima del modelo; los pilares disponibles siguen visibles." : "No regime is published until the model reaches minimum coverage; available pillars remain visible.")}</p>
               <span className="transmission-confirmation"><b>{lang === "es" ? "CONFIRMACIÓN" : "CONFIRMATION"}</b>{lang === "es" ? "Liquidez, crédito y producción deben coincidir; si divergen, la lectura se retiene." : "Liquidity, credit and production must agree; divergence withholds the reading."}</span>
@@ -2354,21 +2362,22 @@ export default function Monitor({ initialData }: {initialData?:Data|null}) {
           </article>
           <article className="freshness-panel" aria-labelledby="source-status-title">
             <div className="backend-title">
-              <div><span className="kicker">{lang === "es" ? `MOTOR ${ENGINE_VERSION} · SITES V${SITE_RELEASE}` : `ENGINE ${ENGINE_VERSION} · SITES V${SITE_RELEASE}`}</span><h3 id="source-status-title">{lang === "es" ? "Estado de las fuentes" : "Source status"}</h3></div>
-              <span className={`backend-live ${sourceHealthState}`}><i aria-hidden="true" />{sourceHealthState === "ok" ? (lang === "es" ? "AL DÍA" : "CURRENT") : sourceHealthState === "partial" ? (lang === "es" ? "COBERTURA PARCIAL" : "PARTIAL COVERAGE") : (lang === "es" ? "SIN DATOS ACTUALES" : "NO CURRENT DATA")}</span>
+              <div><span className="kicker">{lang === "es" ? `ABCM ${APP_VERSION} · MOTOR ${ENGINE_VERSION} · CHECKPOINT ${SITE_RELEASE}` : `ABCM ${APP_VERSION} · ENGINE ${ENGINE_VERSION} · CHECKPOINT ${SITE_RELEASE}`}</span><h3 id="source-status-title">{lang === "es" ? "Estado de las fuentes" : "Source status"}</h3></div>
+              <span className={`backend-live ${sourceHealthState}`}><i aria-hidden="true" />{archiveMode ? (lang === "es" ? "COBERTURA HISTÓRICA" : "HISTORICAL COVERAGE") : sourceHealthState === "ok" ? (lang === "es" ? "AL DÍA" : "CURRENT") : sourceHealthState === "partial" ? (lang === "es" ? "COBERTURA PARCIAL" : "PARTIAL COVERAGE") : (lang === "es" ? "SIN DATOS ACTUALES" : "NO CURRENT DATA")}</span>
             </div>
-            <p>{lang === "es"
+            <p>{archiveMode?(lang==="es"?"Este archivo solo sirve datos guardados y sus fechas originales. La cobertura y vigencia se refieren a esa edición, no a hoy.":"This archive only serves stored data with original dates. Coverage and freshness refer to that edition, not today."):lang === "es"
               ? "La edición principal es diaria; las consultas manuales se permiten cada 30 minutos por navegador y el servidor puede reutilizar datos recientes durante 15 minutos. El servidor reintenta fallos transitorios, conserva el último dato válido y marca cada serie como actual, desactualizada o no disponible."
               : "The main edition is daily; manual checks are allowed every 30 minutes per browser and the server may reuse recent data for 15 minutes. The server retries transient failures, preserves the last valid observation, and marks every series as live, stale, or unavailable."}</p>
+            {archiveMode && <p>{data.archiveEvidence?.status === "recorded" ? (lang === "es" ? `Consulta histórica registrada: ${madridDisplay(data.archiveEvidence.providerCheckedAt ?? "",lang)} · ${data.archiveEvidence.mode === "manual" ? "manual" : "modo registrado " + data.archiveEvidence.mode}. No acredita una ejecución programada.` : `Recorded historical check: ${madridDisplay(data.archiveEvidence.providerCheckedAt ?? "",lang)} · ${data.archiveEvidence.mode}. Does not establish a scheduled run.`) : (lang === "es" ? "No hay evidencia vinculada y validada de la consulta de esta edición." : "No validated check evidence linked to this edition.")}</p>}
             <div className="backend-meta">
               <div><span>{lang === "es" ? "SALIDA DE DATOS" : "DATA ENDPOINT"}</span><code>/api/data</code></div>
-              <div><span>{lang === "es" ? "SOLICITUD" : "REQUEST"}</span><b>{data.provenance.mode === "fallback" ? "—" : `${data.requestedAt.slice(0, 19).replace("T", " ")} UTC`}</b></div>
+              <div><span>{lang === "es" ? "SOLICITUD" : "REQUEST"}</span><b>{data.provenance.mode === "fallback" ? "—" : madridDisplay(data.requestedAt,lang)}</b></div>
               <div><span>BITCOIN</span><b>{data.bitcoin.priceObservedAt?.slice(0, 19).replace("T", " ") ?? "—"} UTC</b></div>
-              <div><span>{lang === "es" ? "SERIES MACRO ACTUALES" : "CURRENT MACRO SERIES"}</span><b>{macroAvailable}/{macroTotal}</b></div>
+              <div><span>{archiveMode ? (lang === "es" ? "SERIES MACRO EN LA EDICIÓN" : "MACRO SERIES AT EDITION") : (lang === "es" ? "SERIES MACRO ACTUALES" : "CURRENT MACRO SERIES")}</span><b>{macroAvailable}/{macroTotal}</b></div>
               <div><span>{lang === "es" ? "MODELO" : "MODEL"}</span><b>{modelStatus.toUpperCase()} · {modelInputsAvailable}/{modelInputsTotal} · {availableWeightPercent}% {lang === "es" ? "PESO" : "WEIGHT"}</b></div>
             </div>
             <div className="freshness-legend" aria-label={lang === "es" ? "Resumen de vigencia de las fuentes" : "Source freshness summary"}>
-              <span className="live">{lang === "es" ? "AL DÍA" : "CURRENT"} <b>{freshnessCounts.live}</b></span>
+              <span className="live">{archiveMode ? (lang === "es" ? "VIGENTES EN LA EDICIÓN" : "FRESH AT EDITION") : (lang === "es" ? "AL DÍA" : "CURRENT")} <b>{freshnessCounts.live}</b></span>
               <span className="backup">{lang === "es" ? "VERIFICADO" : "VERIFIED"} <b>{freshnessCounts.lastKnownGood}</b></span>
               <span className="stale">{lang === "es" ? "DESACTUALIZADO" : "STALE"} <b>{freshnessCounts.stale}</b></span>
               <span className="unavailable">{lang === "es" ? "SIN DATO" : "NO DATA"} <b>{freshnessCounts.unavailable}</b></span>
@@ -2376,20 +2385,21 @@ export default function Monitor({ initialData }: {initialData?:Data|null}) {
             <div className="backend-links"><a href="/api/source-health" target="_blank" rel="noreferrer">{lang === "es" ? "Validación de respaldos" : "Backup validation"} ↗</a><a href="/api/health" target="_blank" rel="noreferrer">{lang === "es" ? "Estado técnico" : "Health"} ↗</a><a href="/api/data-manifest" target="_blank" rel="noreferrer">{lang === "es" ? "Manifiesto de datos" : "Data manifest"} ↗</a></div>
             <ul className="freshness-list">
               {data.freshness.length ? data.freshness.map((source) => {
-                const statusLabel = sourceStatusLabel(source.status, lang);
+                const statusLabel = sourceStatusLabel(source.status, lang, archiveMode);
                 const observedLabel = source.observedAt ?? (lang === "es" ? "SIN FECHA" : "NO DATE");
                 return <li key={source.id}><a href={seriesSourceUrl(data, source.key)} target="_blank" rel="noreferrer" aria-label={`${source.id}: ${statusLabel.toLowerCase()}; ${lang === "es" ? "observado" : "observed"} ${observedLabel}; ${lang === "es" ? "fuente" : "source"} ${seriesSource(data, source.key)}. ${lang === "es" ? "Abrir evidencia en una pestaña nueva" : "Open evidence in a new tab"}.`}>
                   <span className="freshness-source"><span><i className={source.status === "live" ? "ok" : source.status === "last-known-good" ? "backup" : source.status === "stale" ? "stale" : "fail"} />{source.id} · {seriesSource(data, source.key)}</span><small className={source.status}>{statusLabel}</small></span>
                   <time dateTime={source.observedAt ?? undefined}>{observedLabel}</time>
                 </a></li>;
-              }) : <li className="freshness-empty">{lang === "es" ? "El snapshot de respaldo no incluye fechas por serie. Pulsa Actualizar para consultar el backend." : "The fallback snapshot has no per-series dates. Press Refresh to query the backend."}</li>}
+              }) : <li className="freshness-empty">{lang === "es" ? "El snapshot de respaldo no incluye fechas por serie." : "The fallback snapshot has no per-series dates."}</li>}
             </ul>
           </article>
         </div>
       </section>
 
       <section className="proof-section" aria-labelledby="proof-title">
-        <div className="proof-heading">
+        {data.updateEvidence && <p className="source-note">{lang === "es" ? "Último intento" : "Last attempt"}: {madridDisplay(data.updateEvidence.lastAttempt?.started_at,lang)} · {data.updateEvidence.lastAttempt?.outcome ?? "—"}<br/>{lang === "es" ? "Última consulta válida de proveedores" : "Last valid provider query"}: {madridDisplay(data.updateEvidence.lastValidProviderQueryAt,lang)}<br/>{lang === "es" ? "Objetivo diario: 05:00 · comprobación y recuperación: 06:00 (Europe/Madrid). El estado habilitado y la puntualidad se verifican en el historial de la tarea." : "Daily target: 05:00 · verification and recovery: 06:00 (Europe/Madrid). Enabled state and punctuality are verified in task history."}</p>}
+          <div className="proof-heading">
           <div><span className="kicker">{lang === "es" ? "PRUEBA DE TRABAJO · ARQUITECTURA DE CONFIANZA" : "PROOF OF WORK · TRUST ARCHITECTURE"}</span><h2 id="proof-title">{lang === "es" ? "No confíes en el dashboard. Verifícalo." : "Do not trust the dashboard. Verify it."}</h2></div>
           {data.health && <details className="source-audit"><summary>{lang === "es" ? "Diagnóstico por indicador" : "Per-indicator diagnostics"} · {data.health.status}</summary>
             <div style={{overflowX:"auto"}}><table><thead><tr>{["Indicator","Source","Status","Last attempt (UTC)","Last success (UTC)","Value","Observation","Failure / fallback"].map(label=><th key={label}>{label}</th>)}</tr></thead>
@@ -2400,8 +2410,8 @@ export default function Monitor({ initialData }: {initialData?:Data|null}) {
         <div className="proof-grid">
           <a href="/api/health" target="_blank" rel="noopener noreferrer" aria-label={lang === "es" ? `Estado de fuentes: ${macroAvailable} de ${macroTotal} series macro disponibles. Abrir estado técnico en una pestaña nueva.` : `Source health: ${macroAvailable} of ${macroTotal} macro series available. Open technical status in a new tab.`}>
             <div className="proof-card-head"><span>01 · {lang === "es" ? "ESTADO DE FUENTES" : "SOURCE HEALTH"}</span><i className={`proof-card-state ${sourceHealthState}`}>{sourceHealthState === "ok" ? (lang === "es" ? "COMPLETO" : "COMPLETE") : sourceHealthState === "partial" ? (lang === "es" ? "PARCIAL" : "PARTIAL") : (lang === "es" ? "SIN COBERTURA" : "NO COVERAGE")}</i></div>
-            <div className="proof-value"><strong>{macroAvailable}/{macroTotal}</strong><small>{lang === "es" ? "SERIES MACRO AL DÍA" : "CURRENT MACRO SERIES"}</small></div>
-            <p>{lang === "es" ? `${upstreamReady}/${upstreamTotal} proveedores listos · ${upstreamRecovering} reintentando · ${upstreamCooling} en pausa.` : `${upstreamReady}/${upstreamTotal} providers ready · ${upstreamRecovering} retrying · ${upstreamCooling} cooling down.`}</p><b>{lang === "es" ? "Abrir estado" : "Open status"} ↗</b>
+            <div className="proof-value"><strong>{macroAvailable}/{macroTotal}</strong><small>{archiveMode ? (lang === "es" ? "SERIES MACRO EN LA EDICIÓN" : "MACRO SERIES AT EDITION") : (lang === "es" ? "SERIES MACRO AL DÍA" : "CURRENT MACRO SERIES")}</small></div>
+            <p>{archiveMode ? (lang === "es" ? "Proveedores desactivados; solo datos de la edición guardada." : "Providers disabled; stored edition only.") : lang === "es" ? `${upstreamReady}/${upstreamTotal} proveedores listos · ${upstreamRecovering} reintentando · ${upstreamCooling} en pausa.` : `${upstreamReady}/${upstreamTotal} providers ready · ${upstreamRecovering} retrying · ${upstreamCooling} cooling down.`}</p><b>{lang === "es" ? "Abrir estado" : "Open status"} ↗</b>
           </a>
           <a href="/api/data-manifest" target="_blank" rel="noopener noreferrer" aria-label={lang === "es" ? `Contrato de datos, esquema ${DATA_SCHEMA_VERSION}. Abrir contrato técnico en una pestaña nueva.` : `Data contract, schema ${DATA_SCHEMA_VERSION}. Open the technical contract in a new tab.`}>
             <div className="proof-card-head"><span>02 · {lang === "es" ? "CONTRATO DE DATOS" : "DATA CONTRACT"}</span><i className="proof-card-state ok">{lang === "es" ? "VIGENTE" : "CURRENT"}</i></div>
@@ -2561,9 +2571,9 @@ export default function Monitor({ initialData }: {initialData?:Data|null}) {
         </div>
       </section>
       <footer>
-        <span>{lang === "es" ? "ABCM · CONTEXTO HOY. MEJORES DECISIONES MAÑANA." : "ABCM · CONTEXT TODAY. BETTER DECISIONS TOMORROW."}</span>
+        <span>{archiveMode ? (lang === "es" ? "ABCM · HISTORIA Y APRENDIZAJE." : "ABCM · HISTORY AND LEARNING.") : (lang === "es" ? "ABCM · CONTEXTO HOY. MEJORES DECISIONES MAÑANA." : "ABCM · CONTEXT TODAY. BETTER DECISIONS TOMORROW.")}</span>
         <span>
-          SITES V{SITE_RELEASE} · DATA {DATA_SCHEMA_VERSION} · <a href="/api/health" target="_blank" rel="noreferrer">{lang === "es" ? "Integridad ↗" : "Integrity ↗"}</a> · <a href={`/learn?lang=${lang}`} target="_blank" rel="noreferrer">{lang === "es" ? "Aprende ↗" : "Learn ↗"}</a> · <a href="/privacidad">{lang === "es" ? "Privacidad" : "Privacy"}</a> · JimBLogic · 2026 · <a href="https://github.com/JimBLogic/AustrianBusinessCycleMonitor">GitHub ↗</a>
+          <a href={`/releases?lang=${lang}`} aria-label={lang === "es" ? `Versión ${APP_VERSION}: ver novedades` : `Version ${APP_VERSION}: view what's new`}>ABCM {APP_VERSION} · {lang === "es" ? "Novedades" : "What's new"}</a> · <a href="/api/health" target="_blank" rel="noreferrer">{lang === "es" ? "Integridad ↗" : "Integrity ↗"}</a> · <a href={`/learn?lang=${lang}`} target="_blank" rel="noreferrer">{lang === "es" ? "Aprende ↗" : "Learn ↗"}</a> · <a href="/privacidad">{lang === "es" ? "Privacidad" : "Privacy"}</a> · JimBLogic · 2026 · <a href="https://github.com/JimBLogic/AustrianBusinessCycleMonitor">GitHub ↗</a>
         </span>
         <ClearLocalPreferencesButton compact language={lang} />
       </footer>
@@ -2574,7 +2584,7 @@ export default function Monitor({ initialData }: {initialData?:Data|null}) {
           <div className="detail-head"><h2 id="detail-title">{detail.title}</h2><strong>{detail.value}</strong></div>
           <div className="detail-layer fact"><b>{detail.factLabel ?? (lang === "es" ? "QUÉ DICE EL DATO" : "WHAT THE DATA SAYS")}</b><p>{detail.fact}</p></div>
           <div className="detail-layer lens"><b>{detail.interpretationLabel ?? (lang === "es" ? "INTERPRETACIÓN AUSTRIACA CONDICIONAL" : "CONDITIONAL AUSTRIAN INTERPRETATION")}</b><p>{detail.interpretation}</p></div>
-          <div className="detail-layer watch"><b>{detail.watchLabel ?? (lang === "es" ? "QUÉ PODRÍA CONFIRMAR O INVALIDAR LA LECTURA" : "WHAT COULD CONFIRM OR INVALIDATE THE READING")}</b><p>{detail.watch}</p></div>
+          <div className="detail-layer detail-watch"><b>{detail.watchLabel ?? (lang === "es" ? "QUÉ PODRÍA CONFIRMAR O INVALIDAR LA LECTURA" : "WHAT COULD CONFIRM OR INVALIDATE THE READING")}</b><p>{detail.watch}</p></div>
           <div className="detail-disclaimer">{lang === "es" ? "Información educativa y análisis macroeconómico experimental. No constituye asesoramiento financiero, recomendación de inversión ni señal de compraventa." : "Educational information and experimental macro analysis. This is not financial advice, an investment recommendation or a trading signal."}</div>
           <a className="detail-source" href={detail.sourceUrl} target="_blank" rel="noopener noreferrer">{detail.sourceLabel} ↗</a>
         </article>

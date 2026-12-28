@@ -1,6 +1,9 @@
+import {readArchiveEvidence} from "../../../db/archive";
+import { readRefreshEvidence } from "../../../db/refresh";
+import { EXECUTION_POLICY,ARCHIVE_EXECUTION_POLICY } from "@/lib/execution-policy.mjs";
 import { snapshotHealth } from "../../data/snapshot-health";
-import { ensureDatabase, getBindings, getRuntimeBindings, readLatestMacroSnapshot } from "../../../db/runtime";
-import { CONTEXT_MODEL_VERSION, DATA_SCHEMA_VERSION, ENGINE_VERSION, SITE_RELEASE, SOURCE_MIRROR } from "../../version";
+import { isArchiveMode,ensureDatabase, getBindings, getRuntimeBindings, readLatestMacroSnapshot } from "../../../db/runtime";
+import { APP_VERSION, CONTEXT_MODEL_VERSION, DATA_SCHEMA_VERSION, ENGINE_VERSION, SITE_RELEASE, SOURCE_MIRROR } from "../../version";
 import { getUpstreamHealth } from "../../data/upstream";
 
 export const dynamic = "force-dynamic";
@@ -17,13 +20,21 @@ export async function GET() {
     database = "unavailable";
   }
   const snapshot = await readLatestMacroSnapshot().catch(() => null);
-  const data = snapshotHealth(snapshot);
+  const archive = isArchiveMode();
+  const data = snapshotHealth(snapshot,Date.now(),archive);
   const status = database === "ready" ? data.status : "UNAVAILABLE";
   return Response.json({
+    execution:isArchiveMode()?ARCHIVE_EXECUTION_POLICY:EXECUTION_POLICY,
+    ...(archive?{archive:true,currentReading:false,editionAt:snapshot?.requestedAt??null,
+      archiveEvidence:await readArchiveEvidence(snapshot?.requestedAt??null),
+      archiveHealth:snapshot?{asOf:snapshot.requestedAt,...snapshotHealth(snapshot,Date.parse(snapshot.requestedAt),true)}:null,
+      healthScope:"runtime-read-and-age-today; archiveHealth-is-as-of-edition"}:{}),
+    updateEvidence: await readRefreshEvidence().catch(() => ({status:"unavailable"})),
     status,
     data,
     persistence: {binding:"DB", status:database, snapshotReadable:Boolean(snapshot)},
     service: "austrian-business-cycle-monitor",
+    appVersion: APP_VERSION,
     siteRelease: SITE_RELEASE,
     engine: ENGINE_VERSION,
     contextModel: CONTEXT_MODEL_VERSION,
@@ -33,7 +44,7 @@ export async function GET() {
     checkedAt,
     components: {
       database,
-      fredRest: getRuntimeBindings()?.FRED_API_KEY ? "configured" : "awaiting-private-key",
+      fredRest: isArchiveMode()?"disabled":getRuntimeBindings()?.FRED_API_KEY ? "configured" : "awaiting-private-key",
       macroFallback: "official-source-mesh",
       upstreamCircuits: getUpstreamHealth(),
     },

@@ -1,6 +1,6 @@
 # Austrian Business Cycle Monitor
 
-A bilingual macroeconomic monitor with sourced learning paths and a reproducible full-stack deployment.
+A bilingual historical macroeconomic archive with sourced learning paths and a reproducible full-stack deployment. **ABCM is read-only.** For the active monitor, visit [BrangeCycle](https://brangecycle.jimblogic.chatgpt.site/es/monitor-macro).
 
 The public application displays deterministic snapshots derived from official observations. Each indicator includes its observation date, freshness, formula, and primary-source lineage. Missing or stale inputs remain explicit; the application does not manufacture plausible replacement values.
 
@@ -16,10 +16,7 @@ frontend, Worker/API backend, D1 persistence for shared macro snapshots, local-o
 - Local full-stack start: `cd sites-current && npm run install:ci && npm run dev`
 - Complete reconstruction and hosting guide: [`sites-current/README.md`](sites-current/README.md)
 - Automated desktop, iPhone/WebKit and Android/Chromium checks: [`qa/`](qa/README.md).
-- Daily production updates run in Sites. GitHub Actions checks integrity and
-  browser behavior on relevant code changes and manual dispatch, with 35-day
-  browser evidence retention. After verifying a new Sites deployment, update
-  the production release pin in [the integrity check](automation/production-watch.mjs).
+- ABCM no longer collects or publishes new observations. The stored edition is retained; historical coverage is not current market freshness. The integrity check is read-only. See [archive maintenance](sites-current/docs/PUBLIC_ARCHIVE_20261204.md).
 
 Do not derive the active release from a README title. The canonical source value
 is [`sites-current/app/version.ts`](sites-current/app/version.ts), and the

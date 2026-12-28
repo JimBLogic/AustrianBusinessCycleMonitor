@@ -23,7 +23,7 @@ test("keeps missing observations visibly unavailable rather than neutral", () =>
   assert.ok(board.includes("sin observación verificable"));
   assert.ok(board.includes("no se asigna un cero ni una lectura neutral"));
   assert.ok(board.includes("marketState(data, metric.key)"));
-  assert.ok(board.includes("marketStateLabel(state, lang)"));
+  assert.ok(board.includes("marketStateLabel(state, lang, archiveMode)"));
 });
 
 test("shows localized value units, observation dates and source state", () => {

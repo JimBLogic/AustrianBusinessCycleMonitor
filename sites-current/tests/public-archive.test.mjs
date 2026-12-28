@@ -1,0 +1,48 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFile,readdir} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import {Miniflare,convertV4MiniflareOptions} from 'miniflare';
+import {SOURCE_POLICY_VERSION} from '../lib/snapshot-policy.mjs';
+test('archive Worker serves original observations, rejects writes, and makes no upstream requests',async()=>{
+ const root=new URL('../dist/server/',import.meta.url);
+ const paths=(await readdir(root,{recursive:true})).filter(p=>p.endsWith('.js')&&p!=='index.js');
+ const modules=await Promise.all(['index.js',...paths].map(async path=>({type:'ESModule',path:fileURLToPath(new URL(path,root)),contents:await readFile(new URL(path,root),'utf8')})));
+ let providerCalls=0;
+ const mf=new Miniflare(convertV4MiniflareOptions({name:'abcm-history',modules,bindings:{ABCM_ARCHIVE_ONLY:'true'},compatibilityDate:'2026-08-08',compatibilityFlags:['nodejs_compat'],d1Databases:['DB'],serviceBindings:{ASSETS:async()=>new Response('Not found',{status:404})},outboundService:async()=>{providerCalls++;throw new Error('an archive must not call providers');}}));
+ try{
+  const db=await mf.getD1Database('DB');
+  const schemas=await Promise.all(['0001_macro_snapshots','0002_macro_refresh_evidence'].map(n=>readFile(new URL('../migrations/selfhost/'+n+'.sql',import.meta.url),'utf8')));
+  for(const sql of schemas.join('\n').split(';').filter(s=>s.trim()))await db.prepare(sql).run();
+  const url='http://localhost/api/data';
+  assert.equal((await mf.dispatchFetch(url)).status,503);
+  assert.equal((await mf.dispatchFetch(url,{method:'POST',headers:{'X-ABCM-Update-Mode':'daily'}})).status,405);
+  const at='2026-11-25T05:30:00.000Z';
+  await db.prepare('INSERT INTO macro_snapshots VALUES(?,?,?,?,?,?,?,?)').bind('archive-test',at,'daily','mixed','{"composite":55}',JSON.stringify({series:{m2:[{date:'2026-11-01',value:21000}]},bitcoin:{price:75000,priceObservedAt:at,priceConsensus:'confirmed'}}),JSON.stringify({sourcePolicyVersion:SOURCE_POLICY_VERSION,modelStatus:'complete'}),at).run();
+  const earlier='2026-11-24T05:30:00.000Z';
+  await db.prepare('INSERT INTO macro_snapshots VALUES(?,?,?,?,?,?,?,?)').bind('archive-earlier',earlier,'daily','mixed','{}',JSON.stringify({series:{cpi:[{date:'2026-10-01',value:310}]}}),JSON.stringify({sourcePolicyVersion:SOURCE_POLICY_VERSION}),earlier).run();
+  await db.prepare('INSERT INTO macro_refresh_attempts (id,started_at,finished_at,outcome,mode,snapshot_at,provider_checked_at) VALUES (?,?,?,?,?,?,?)').bind('archive-proof','2026-11-25T05:29:00.000Z','2026-11-25T05:31:00.000Z','published','manual',at,at).run();
+  await db.prepare('INSERT INTO macro_refresh_attempts (id,started_at,finished_at,outcome,mode,snapshot_at,provider_checked_at) VALUES (?,?,?,?,?,?,?)').bind('archive-invalid','2026-11-25T05:32:00.000Z','2026-11-25T05:33:00.000Z','published','daily',at,at).run();
+  const before=await db.prepare('SELECT * FROM macro_snapshots ORDER BY id').all();
+  const historical=await(await mf.dispatchFetch(url)).json();
+  assert.equal(historical.requestedAt,at);assert.equal(historical.archive,true);assert.equal(historical.currentReading,false);assert.equal(historical.derived.scores.composite,55);assert.equal(historical.series.cpi,undefined);
+  assert.equal(historical.healthAsOf,at);assert.equal(historical.archiveEvidence.status,'recorded');assert.equal(historical.archiveEvidence.mode,'manual');assert.equal(historical.archiveEvidence.automaticRunProven,false);
+  const health=await(await mf.dispatchFetch('http://localhost/api/health')).json();assert.equal(health.archiveHealth.asOf,at);assert.deepEqual(health.archiveEvidence,historical.archiveEvidence);
+  const sourceHealth=await(await mf.dispatchFetch('http://localhost/api/source-health')).json();assert.equal(sourceHealth.currentReading,false);assert.equal(sourceHealth.scope,'historical-validation-only');
+  const bitcoin=await(await mf.dispatchFetch('http://localhost/api/bitcoin')).json();
+  assert.equal(bitcoin.price,75000);assert.equal(bitcoin.priceObservedAt,at);assert.equal(bitcoin.priceConsensus,'stale');
+  const home=await(await mf.dispatchFetch('http://localhost/')).text();
+  assert.match(home,/Archivo histórico/);
+  assert.match(home,/COTIZACIÓN GUARDADA/);
+  assert.match(home,/DESACTIVADOS EN EL ARCHIVO/);
+  assert.match(home,/href="https:\/\/brangecycle\.jimblogic\.chatgpt\.site\/es\/monitor-macro">Abrir BrangeCycle \(beta pública\)<\/a>/);
+  assert.doesNotMatch(home,/Ir a BrangeCycle \(acceso privado\)/);
+  const monitorSource=await readFile(new URL('../app/monitor.tsx',import.meta.url),'utf8');
+  assert.match(monitorSource, /brangecycle\.jimblogic\.chatgpt\.site\/en\/macro-monitor"\}>\{lang==="es"\?"Abrir BrangeCycle \(beta pública\)":"Open BrangeCycle \(public beta\)"\}/);
+  const manifest=await(await mf.dispatchFetch('http://localhost/api/data-manifest')).json();assert.equal(manifest.execution.updateEndpoint,null);assert.match(manifest.security.caching,/Read-only historical/);
+  assert.equal((await db.prepare("SELECT count(*) n FROM macro_refresh_attempts").first()).n,2);
+  assert.equal((await db.prepare("SELECT count(*) n FROM macro_snapshots").first()).n,2);
+  assert.equal(providerCalls,0);
+  assert.deepEqual((await db.prepare("SELECT * FROM macro_snapshots ORDER BY id").all()).results,before.results);
+ }finally{await mf.dispose();}
+});

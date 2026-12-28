@@ -20,7 +20,7 @@ const compiled = ts.transpileModule(code, { compilerOptions: {
 } }).outputText;
 const { mount } = await import('data:text/javascript;base64,' + Buffer.from(compiled).toString('base64'));
 
-const deadline = Date.parse('2026-10-29T11:00:00Z');
+const deadline = Date.parse('2026-10-29T04:00:00Z');
 function runtime(initialNow) {
   let now = initialNow;
   let timer;
@@ -28,7 +28,7 @@ function runtime(initialNow) {
   class Clock extends Date { static now() { return now; } }
   const data = {
     cache: { nextDailyAt: new Date(deadline).toISOString() },
-    requestedAt: '2026-10-28T18:00:00Z',
+    requestedAt: '2026-10-28T11:00:00Z',
     provenance: { mode: 'daily-persisted' },
   };
   const cleanup = mount(data, async (...args) => { calls.push(args); return { kind: 'failed', retryAt: 0 }; }, {

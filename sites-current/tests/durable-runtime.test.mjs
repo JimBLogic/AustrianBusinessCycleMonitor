@@ -20,7 +20,7 @@ test('actual built Worker and D1 preserve snapshots across corrupt/partial rows 
     let health=await mf.dispatchFetch('http://localhost/api/health');
     assert.equal(health.status,503,await health.clone().text());
     assert.equal((await health.json()).persistence.status,'unavailable');
-    const schema=await readFile(new URL('../migrations/selfhost/0001_macro_snapshots.sql',import.meta.url),'utf8');
+    const schema=await readFile(new URL('../migrations/selfhost/0001_macro_snapshots.sql',import.meta.url),'utf8') + await readFile(new URL('../migrations/selfhost/0002_macro_refresh_evidence.sql',import.meta.url),'utf8');
     const migrate=async()=>{for(const sql of schema.split(';').filter(s=>s.trim())) await db.prepare(sql).run();};
     await migrate();
     health=await mf.dispatchFetch('http://localhost/api/health');
@@ -42,6 +42,8 @@ test('actual built Worker and D1 preserve snapshots across corrupt/partial rows 
     const payload=await response.json();
     const expectedRelease=Number((await readFile(new URL('../app/version.ts',import.meta.url),'utf8')).match(/SITE_RELEASE = (\d+)/)[1]);
     assert.equal(payload.siteRelease,expectedRelease);
+    const packageInfo=JSON.parse(await readFile(new URL('../package.json',import.meta.url),'utf8'));
+    assert.equal(payload.appVersion,packageInfo.version);
     assert.equal(payload.latest.m2.value,23000);
     assert.equal(payload.latest.cpi.value,330);
     assert.equal(payload.bitcoin.price,80000);
