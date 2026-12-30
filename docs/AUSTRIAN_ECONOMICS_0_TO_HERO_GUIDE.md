@@ -294,6 +294,8 @@ This crucial debate shaped Austrian methodology:
 
 ## Austrian Business Cycle Theory
 
+Primary readings: Ludwig von Mises, [Human Action (1949), ch. XX §8](https://mises.org/online-book/human-action/chapter-xx-interest-credit-expansion-and-trade-cycle/8-monetary-or-circulation-credit-theory-trade-cycle); Murray N. Rothbard, [America's Great Depression (1963), ch. 1](https://mises.org/online-book/americas-great-depression/1-positive-theory-cycle). These sources present theoretical arguments; the explanatory text and applications below are editorial, not quotations, and do not demonstrate predictive performance of ABCM.
+
 ### The Problem: Boom and Bust Cycles
 
 Traditional economics struggled to explain recurring economic crises. Austrian theory provides a unique explanation:
@@ -641,7 +643,7 @@ Austrian economics provides:
 
 ### Final Thought
 
-As Ludwig von Mises wrote: "Everyone carries a part of society on his shoulders; no one is relieved of his share of responsibility by others. And no one can find a safe way out for himself if society is sweeping toward destruction."
+In the conclusion to [Socialism, “The Crisis of Civilization”](https://mises.org/online-book/socialism-economic-and-sociological-analysis/conclusion-historical-significance-modern-socialism/2-crisis-civilization), Ludwig von Mises argues that individuals share responsibility for the direction of their society. This is an editorial paraphrase, not a quotation.
 
 Austrian economics provides the intellectual tools to understand how societies can prosper through voluntary cooperation and free markets. In a world of increasing government control and economic manipulation, these insights are more valuable than ever.
 
