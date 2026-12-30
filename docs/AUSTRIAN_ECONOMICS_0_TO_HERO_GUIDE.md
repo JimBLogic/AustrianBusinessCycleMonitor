@@ -6,7 +6,7 @@
 3. [Key Founding Figures](#key-founding-figures)
 4. [Core Principles and Methodology](#core-principles-and-methodology)
 5. [Essential Concepts](#essential-concepts)
-6. [Business Cycle Theory](#business-cycle-theory)
+6. [Business Cycle Theory](#austrian-business-cycle-theory)
 7. [Modern Austrian Economists](#modern-austrian-economists)
 8. [Practical Applications](#practical-applications)
 9. [Reading List: From Beginner to Expert](#reading-list-from-beginner-to-expert)
