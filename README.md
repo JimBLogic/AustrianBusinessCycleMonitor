@@ -1,6 +1,8 @@
 # Austrian Business Cycle Monitor
 
-A bilingual historical macroeconomic archive with sourced learning paths and a reproducible full-stack deployment. **ABCM is read-only.** For the active monitor, visit [BrangeCycle](https://brangecycle.jimblogic.chatgpt.site/es/monitor-macro).
+**Language:** English · [Español](README.es.md)
+
+A bilingual historical macroeconomic archive with sourced learning paths and a documented reproducible full-stack deployment. **ABCM is read-only.** For the active monitor, visit [BrangeCycle](https://brangecycle.jimblogic.chatgpt.site/es/monitor-macro).
 
 The public application displays deterministic snapshots derived from official observations. Each indicator includes its observation date, freshness, formula, and primary-source lineage. Missing or stale inputs remain explicit; the application does not manufacture plausible replacement values.
 
@@ -13,7 +15,7 @@ frontend, Worker/API backend, D1 persistence for shared macro snapshots, local-o
 
 - Live application: <https://austrian-business-cycle-monitor.jimblogic.chatgpt.site/>
 - Runtime integrity: <https://austrian-business-cycle-monitor.jimblogic.chatgpt.site/api/health>
-- Local full-stack start: `cd sites-current && npm run install:ci && npm run dev`
+- Historical local full-stack reconstruction reference (not an instruction to restart collection): `cd sites-current && npm run install:ci && npm run dev`
 - Complete reconstruction and hosting guide: [`sites-current/README.md`](sites-current/README.md)
 - Automated desktop, iPhone/WebKit and Android/Chromium checks: [`qa/`](qa/README.md).
 - ABCM no longer collects or publishes new observations. The stored edition is retained; historical coverage is not current market freshness. The integrity check is read-only. See [archive maintenance](sites-current/docs/PUBLIC_ARCHIVE_20261204.md).
@@ -25,7 +27,7 @@ deployed value is returned by `/api/health`. Numbered directories such as
 
 The live Sites application offers two six-module learning paths with 24 bilingual questions each, randomized question and answer order, explanations, source links, and mistake review. Quiz progress remains only in browser memory. The application adds no cookies or analytics; the privacy page separately explains hosting analytics.
 
-For independent hosting, follow the Docker/VPS guide in `sites-current/README.md` and set `ABCM_PUBLIC_ORIGIN` before building. GitHub Pages cannot serve its Worker API or D1 database.
+For historical independent-hosting reference, see the Docker/VPS guide in `sites-current/README.md` and its documented `ABCM_PUBLIC_ORIGIN` build setting. GitHub Pages cannot serve its Worker API or D1 database.
 
 The Sites implementation coexists with the historical Flask/React/FRED pipeline
 below. That separate image has unresolved quality/dependency findings and its
@@ -77,7 +79,9 @@ The public React entrypoint intentionally does not mount the experimental legacy
 
 It does **not** claim to estimate the natural interest rate, predict recessions with certainty, or provide personalised financial advice.
 
-## Flask/React local development
+## Historical Flask/React local development
+
+> **Archive reference only.** The commands below document the separate historical pipeline. Do not run ingestion or updater commands to reactivate ABCM; the public archive remains read-only. The legacy image has unresolved quality/dependency findings and its publication is blocked by CI.
 
 ### Requirements
 
@@ -107,17 +111,17 @@ npm run dev
 
 Vite proxies `/api` to `http://localhost:5002`.
 
-Run the production Flask composition in another terminal:
+The historical procedure ran the production Flask composition in another terminal:
 
 ```bash
 python entrypoint.py
 ```
 
-Open `http://127.0.0.1:8080` for Vite development or `http://127.0.0.1:5002` after building the frontend.
+The documented addresses were `http://127.0.0.1:8080` for Vite development or `http://127.0.0.1:5002` after building the frontend.
 
-## Flask/React production deployment
+## Historical Flask/React production deployment
 
-The supported small-project deployment uses Docker Compose, a persistent SQLite volume, a separate updater process, and Caddy for automatic HTTPS.
+The historical small-project deployment design used Docker Compose, a persistent SQLite volume, a separate updater process, and Caddy for automatic HTTPS.
 
 ```bash
 cp .env.production.example .env.production
@@ -127,7 +131,7 @@ docker compose --env-file .env.production -f compose.production.yml up -d --buil
 
 See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) for DNS, verification, updates, and backups.
 
-## Useful commands
+## Historical validation commands
 
 ```bash
 # Backend tests
@@ -157,7 +161,7 @@ Trusted snapshot routes open SQLite in read-only mode and never call FRED or run
 
 The production surface supports English and Spanish. Translation resources are maintained with matching key sets, and every trusted metric has a contextual label and explanation in both languages. Formula notation and provider series identifiers remain unchanged because they are technical evidence rather than prose.
 
-## Persistence and scaling
+## Historical persistence and scaling
 
 SQLite is appropriate for one web deployment plus one updater sharing a persistent volume. Do not run multiple updater replicas. Migrate to PostgreSQL before horizontally scaling application workers or scheduled ingestion.
 
