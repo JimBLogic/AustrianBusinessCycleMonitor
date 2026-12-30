@@ -175,4 +175,4 @@ SQLite is appropriate for one web deployment plus one updater sharing a persiste
 
 ## Licence
 
-See [LICENSE](LICENSE).
+See [LICENSE](LICENSE). Its original copyright placeholder is preserved; see [sources and third-party attribution](THIRD_PARTY_NOTICES.md) for scope, existing notices and unresolved data rights.
