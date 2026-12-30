@@ -169,4 +169,4 @@ SQLite es adecuado para un despliegue web y un actualizador que compartan un vol
 
 ## Licencia
 
-Consulta [LICENSE](LICENSE).
+Consulta [LICENSE](LICENSE). Se conserva el marcador de titularidad original; consulta [fuentes y atribución a terceros](THIRD_PARTY_NOTICES.md#español) para conocer el alcance, los avisos existentes y los derechos de datos pendientes.

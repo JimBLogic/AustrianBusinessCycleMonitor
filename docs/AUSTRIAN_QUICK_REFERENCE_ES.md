@@ -1,5 +1,7 @@
 # 🏛️ Referencia Rápida de Economía Austríaca
 
+[English](AUSTRIAN_QUICK_REFERENCE.md). Guía educativa de una versión anterior: los ejemplos y las instrucciones de monitorización no describen el archivo actual de solo lectura.
+
 *Guía de referencia instantánea para interpretar el Monitor del Ciclo Económico Austríaco*
 
 ---
@@ -152,25 +154,26 @@ Los primeros receptores de nuevo dinero se benefician a expensas de los últimos
 
 ---
 
-## 💡 Sabiduría de Economistas Austríacos
+## 💡 Lecturas de economistas austríacos
 
-### Ludwig von Mises (1881-1973)
-> "No existe forma de evitar el colapso final de un boom provocado por expansión crediticia. La alternativa es solo si la crisis llega antes como resultado de un abandono voluntario de la expansión adicional del crédito, o más tarde como catástrofe final y total del sistema monetario involucrado."
+Son resúmenes editoriales de argumentos seleccionados, no citas literales, evidencia de precisión del modelo ni asesoramiento financiero.
 
-### Friedrich Hayek (1899-1992)
-> "La curiosa tarea de la economía es demostrar a los hombres cuán poco saben realmente sobre lo que imaginan que pueden diseñar."
+- **Ludwig von Mises:** [Human Action (1949), capítulo XX §8](https://mises.org/online-book/human-action/chapter-xx-interest-credit-expansion-and-trade-cycle/8-monetary-or-circulation-credit-theory-trade-cycle). Según su teoría, el auge financiado mediante expansión crediticia conduce a un reajuste posterior.
+- **F. A. Hayek:** [The Pretense of Knowledge (texto de la conferencia de 1974)](https://mises.org/speech-presentation/pretense-knowledge), sobre los límites del conocimiento económico y del diseño de políticas; [The Fatal Conceit (descripción del editor)](https://press.uchicago.edu/ucp/books/book/chicago/F/bo3643985.html) analiza también los límites del diseño deliberado del orden social.
+- **Murray N. Rothbard:** [America's Great Depression (1963), capítulo 1](https://mises.org/online-book/americas-great-depression/1-positive-theory-cycle) aplica el mecanismo austríaco a la expansión monetaria, los tipos de interés y las decisiones de inversión.
 
-### Murray Rothbard (1926-1995)
-> "Es imposible que el gobierno manipule correctamente el suministro de dinero o las tasas de interés sin causar graves distorsiones económicas."
+Para conocer los derechos de datos y otras citas, consulta [fuentes y atribución a terceros](../THIRD_PARTY_NOTICES.md#español).
 
 ---
 
-## 🔗 Fuentes de Datos
+## 🔗 Referencias de datos y teoría
 
-- **FRED:** Datos económicos de la Reserva Federal
-- **BIS:** Banco de Pagos Internacionales
-- **CoinGecko:** Precios de criptomonedas
-- **Instituto Mises:** Teoría y análisis económico austríaco
+Son referencias generales, no una lista de fuentes activas del archivo.
+
+- [FRED](https://fred.stlouisfed.org/) — canal de distribución de datos económicos.
+- [BIS](https://www.bis.org/) — Banco de Pagos Internacionales.
+- [CoinGecko](https://www.coingecko.com/) — información sobre criptomonedas.
+- [Instituto Mises](https://mises.org/) — teoría y análisis económico austríaco.
 
 ---
 

@@ -1,5 +1,7 @@
 # Austrian Economics Quick Reference & Learning Path
 
+[Español](AUSTRIAN_QUICK_REFERENCE_ES.md). Educational legacy guide: examples and monitoring instructions below describe earlier versions, not the current read-only archive.
+
 ## Quick Start for Austrian Economics Learning
 
 ### Absolute Beginner (Start Here)
@@ -121,6 +123,25 @@
 - Complete works of Hayek on knowledge and spontaneous order
 - "The Ethics of Liberty" by Rothbard
 - Develop expertise in applying Austrian theory to modern problems
+
+## Read the original works
+
+These are editorial summaries of selected arguments, not quotations, evidence of model accuracy or investment advice.
+
+- **Ludwig von Mises:** [Human Action (1949), chapter XX §8](https://mises.org/online-book/human-action/chapter-xx-interest-credit-expansion-and-trade-cycle/8-monetary-or-circulation-credit-theory-trade-cycle). In his theory, credit-financed booms lead to a subsequent readjustment.
+- **F. A. Hayek:** [The Pretense of Knowledge (1974 lecture text)](https://mises.org/speech-presentation/pretense-knowledge) examines limits to economic knowledge and policy design; [The Fatal Conceit (publisher's description)](https://press.uchicago.edu/ucp/books/book/chicago/F/bo3643985.html) further discusses the limitations of deliberate social design.
+- **Murray N. Rothbard:** [America's Great Depression (1963), chapter 1](https://mises.org/online-book/americas-great-depression/1-positive-theory-cycle) applies the Austrian mechanism to monetary expansion, interest rates and investment choices.
+
+For data rights and other citations, see [source and third-party attribution](../THIRD_PARTY_NOTICES.md).
+
+## Data and theory references
+
+These are general references, not a list of active archive providers.
+
+- [FRED](https://fred.stlouisfed.org/) — economic data distribution channel.
+- [BIS](https://www.bis.org/) — Bank for International Settlements.
+- [CoinGecko](https://www.coingecko.com/) — cryptocurrency information.
+- [Mises Institute](https://mises.org/) — Austrian economic theory and analysis.
 
 ## Current Economic Application
 
